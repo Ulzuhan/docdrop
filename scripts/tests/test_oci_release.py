@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+os.environ["DOCDROP_ROLLBACK_IMAGE"] = "ghcr.io/ulzuhan/docdrop@sha256:" + "a" * 64
 SPEC = importlib.util.spec_from_file_location("oci", Path(__file__).parents[1] / "oci-release.py")
 oci = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(oci)
