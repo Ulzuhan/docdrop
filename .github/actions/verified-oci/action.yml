@@ -12,7 +12,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Verify the reviewed exact rollback release
+    - name: Resolve and verify the previous release
       id: rollback
       shell: bash
       env:
@@ -90,10 +90,11 @@ runs:
         DOCDROP_TEST_LAUNCH: scripts/lanzar-imagen.sh
         DOCDROP_RED_HOST: '1'
       run: bash scripts/test-compatibilidad.sh
-    - name: Reviewed Go rollback release against the gated image
+    - name: Previous Go release against the gated image
       shell: bash
       env:
         DOCDROP_EXPECTED_ARCH: ${{ inputs.arch }}
+        DOCDROP_ROLLBACK_IMAGE: ${{ steps.rollback.outputs.image }}
       run: bash scripts/test-rollback-imagen.sh
     - name: Runtime is uid 1001 and has no Node
       shell: bash
