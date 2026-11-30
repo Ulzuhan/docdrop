@@ -32,6 +32,7 @@ jobs:
       attestations: write
     env:
       DIGEST: ${{ needs.ci.outputs.digest }}
+      DOCDROP_ROLLBACK_IMAGE: ${{ needs.ci.outputs.rollback }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

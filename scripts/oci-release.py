@@ -2,7 +2,6 @@
 """Verifica/carga/mezcla/copia el mismo layout OCI. Nunca construye una imagen."""
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,10 +14,9 @@ REPOSITORY = "ghcr.io/ulzuhan/docdrop"
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 HEX = re.compile(r"[a-f0-9]{64}")
 SUPPORTED_ARCHES = ("amd64", "arm64")
-SPEC = importlib.util.spec_from_file_location("rollback_baseline", Path(__file__).with_name("rollback-baseline.py"))
-rollback_baseline = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(rollback_baseline)
-ROLLBACK = rollback_baseline.image()
+# Previous release resolved and verified once by the build (scripts/rollback-baseline.py verify);
+# it travels as a job output, so no step here needs the network or credentials.
+ROLLBACK = os.environ.get("DOCDROP_ROLLBACK_IMAGE", "")
 
 
 class Refused(RuntimeError):
@@ -130,6 +128,7 @@ def verify(layout, expected, source, expected_arches=SUPPORTED_ARCHES):
         if (config.get("architecture") != arch or config.get("os") != "linux"
                 or labels.get("org.opencontainers.image.revision") != source
                 or labels.get("io.kaicorp.docdrop.store-contract") != "go-json-v1"
+                or not re.fullmatch(re.escape(REPOSITORY) + r"@sha256:[a-f0-9]{64}", ROLLBACK)
                 or labels.get("io.kaicorp.docdrop.rollback-image") != ROLLBACK):
             raise Refused("runtime provenance/rollback contract labels differ")
         image_ids.append(image_id)
