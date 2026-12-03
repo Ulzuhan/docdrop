@@ -39,6 +39,11 @@ ENV HOSTNAME=0.0.0.0 PORT=3010 DOCDROP_DATA_DIR=/data
 #
 # uid 1001, EL MISMO que llevaba la imagen de Node: los ficheros del volumen de
 # datos son suyos, y cambiarlo dejaría el almacén ilegible para el servicio.
+#
+# El upgrade recoge los arreglos de Alpine publicados después de la base (así
+# llegaron busybox 1.37.0-r32 y OpenSSL 3.5.10-r0). Solo sirve si esta capa no
+# sale de caché: la acción de CI construye la etapa runtime siempre de cero
+# (no-cache-filters: runtime).
 RUN apk -U upgrade --no-cache \
  && apk add --no-cache ca-certificates \
  && addgroup -S -g 1001 docdrop && adduser -S -u 1001 -G docdrop docdrop \
