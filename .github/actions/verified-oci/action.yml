@@ -41,6 +41,12 @@ runs:
         cache-from: type=gha,scope=${{ inputs.arch }}
         cache-to: type=gha,mode=max,scope=${{ inputs.arch }}
         no-cache: ${{ startsWith(github.ref, 'refs/tags/') }}
+        # The runtime stage's apk upgrade depends on the day it runs, not on the
+        # repository: a cached layer ships the Alpine packages of the last time
+        # it was built and the scan below stops it with fixes already published
+        # (busybox 1.37.0-r32 and OpenSSL 3.5.10-r0, 2026-12-02). Only the build
+        # stages, keyed by lockfile and source, are reused; tags stay uncached.
+        no-cache-filters: runtime
     - name: Install OCI copier
       shell: bash
       run: |
