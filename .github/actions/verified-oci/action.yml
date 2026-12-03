@@ -45,8 +45,11 @@ runs:
         # repository: a cached layer ships the Alpine packages of the last time
         # it was built and the scan below stops it with fixes already published
         # (busybox 1.37.0-r32 and OpenSSL 3.5.10-r0, 2026-12-02). Only the build
-        # stages, keyed by lockfile and source, are reused; tags stay uncached.
-        no-cache-filters: runtime
+        # stages, keyed by lockfile and source, are reused. Tags already build
+        # everything without cache, and buildx refuses --no-cache together with
+        # --no-cache-filter: the filter applies only outside tags (PixelForge
+        # v0.8.2 failed to publish on it).
+        no-cache-filters: ${{ !startsWith(github.ref, 'refs/tags/') && 'runtime' || '' }}
     - name: Install OCI copier
       shell: bash
       run: |
