@@ -136,10 +136,30 @@ siguiente (`package.json` y `package-lock.json` y `CHANGELOG.md`) y lo deja en a
 `main` termina en verde sobre ese commit, la App crea el tag y `docker.yml` lo publica
 como cualquier release. El CD de KaiCorp lo despliega solo, porque es un parche.
 
-Los ficheros que no llegan a la imagen (`OUTSIDE_IMAGE`) son `renovate.json` y la
-propia release automática: su workflow, `scripts/release-auto.py`, sus pruebas y
-este documento. Una prueba comprueba que ninguno llega a la etapa final del
-`Dockerfile`.
+Los ficheros que no llegan a la imagen (`OUTSIDE_IMAGE`, en
+`scripts/release-auto.py`) son los que no pueden cambiar ni los bytes ni las
+etiquetas de lo que se publica:
+
+- `renovate.json` y la propia release automática: su workflow,
+  `scripts/release-auto.py`, sus pruebas y este documento;
+- las pruebas que solo corren en los jobs `checks` y `go` de `ci.yml`: `**/*_test.go` y
+  `scripts/tests/`;
+- la documentación: `README.md` y `docs/`.
+
+`ci.yml` no está en la lista, porque `docker.yml` lo llama para construir la
+imagen. Tampoco están las suites que el job de imagen ejecuta junto al build
+(`run-suites.sh`, `test-*.sh` y sus ayudantes).
+
+Una prueba puede decidir **si** se publica (el CI de `main` tiene que estar en
+verde), nunca **qué** se publica. Lo vigilan dos pruebas:
+
+- **La de la etapa final del `Dockerfile`:** comprueba fichero a fichero que
+  ninguno llega a ella. `go build` nunca compila un `_test.go`, y otra prueba
+  comprueba que ningún `go:embed` los recoja.
+- **La de la ruta de build:** recorre lo que ejecutan `docker.yml`, los jobs de
+  `ci.yml` que construyen y la acción `verified-oci`, y falla si algo de ello está
+  en la lista. Los jobs que solo prueban quedan fuera del recorrido, y la prueba
+  comprueba que no pasan nada a los que construyen: ni artefactos ni salidas.
 
 Un PR humano que solo toca `OUTSIDE_IMAGE` no frena la release. Cualquier otro
 commit humano, también un PR de Renovate mergeado a mano o un commit sin PR, para
