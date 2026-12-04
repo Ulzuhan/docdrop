@@ -1,5 +1,19 @@
 # Changelog
 
+## 3.1.5 — 2026-12-04
+
+- Rebuild the runtime on the Alpine fixes for busybox (CVE-2026-140044) and
+  OpenSSL (CVE-2026-107494, CVE-2026-124709); 3.1.4 carries the affected
+  packages. CI now always rebuilds the runtime stage without cache, so
+  `apk upgrade` is never reused from an older layer.
+- Build the frontend with Node 26 and refresh compatible build/test
+  dependencies (Vite 8.4.1, Playwright 1.65.2, PostCSS and js-yaml overrides).
+  No Go source changes; the Go HTTP and `go-json-v1` store formats are
+  unchanged.
+- Test every candidate against the previous published release, resolved from
+  the tags and its signed publication run. `release/deploy.json` declares the
+  CD lane.
+
 ## 3.1.4
 
 - Refresh compatible frontend/build dependencies and CI pins; the Go HTTP and
