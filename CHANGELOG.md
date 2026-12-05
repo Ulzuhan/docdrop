@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.6 — 2026-12-06
+
+- The KaiCorp app switcher and the footer list TripPanel
+  (`trippanel.kaicorplabs.com`), after LinkUp, as the KaiCorp Labs home page
+  does. Signed in, the switcher link carries `/?sso=1` like the other tools.
+- No Go source changes; the Go HTTP and `go-json-v1` store formats are
+  unchanged. Released by hand because the change reaches the image, which the
+  automatic release counts as human. `release/deploy.json` stays `auto`.
+
 ## 3.1.5 — 2026-12-04
 
 - Rebuild the runtime on the Alpine fixes for busybox (CVE-2026-140044) and

@@ -11,6 +11,7 @@ const SERVICES = [
   { name: "SecretDrop", url: "https://secret.kaicorplabs.com", slug: "secretdrop" },
   { name: "Pixelforge", url: "https://pixel.kaicorplabs.com", slug: "pixelforge" },
   { name: "LinkUp", url: "https://link.kaicorplabs.com", slug: "linkup" },
+  { name: "TripPanel", url: "https://trippanel.kaicorplabs.com", slug: "trippanel" },
 ];
 
 export function Footer({ links }: { links: boolean }) {
