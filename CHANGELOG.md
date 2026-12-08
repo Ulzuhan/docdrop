@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.7 — 2026-12-08
+
+Dependency updates that Renovate merged after CI passed. No change to
+DocDrop's own code, storage format (`go-json-v1`), API, sessions or runtime
+configuration. `release/deploy.json` is `auto`.
+
+- Update menores y parches de Actions (#36)
+- Update dependency lucide-react to v1.87.0 (#35)
+
 ## 3.1.6 — 2026-12-06
 
 - The KaiCorp app switcher and the footer list TripPanel
