@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronDown, ExternalLink, LayoutGrid, LogOut } from "lucide-react";
+import { useLocale } from "@/navigation/locale";
 import { signOut } from "@/lib/api";
 
 /**
@@ -8,6 +9,7 @@ import { signOut } from "@/lib/api";
  * alone would let "Sign in" walk straight back in without asking.
  */
 export function AccountMenu({ email, accountUrl }: { email: string; accountUrl: string | null }) {
+  const {lang,text,account}=useLocale();
   const [open, setOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -15,7 +17,9 @@ export function AccountMenu({ email, accountUrl }: { email: string; accountUrl: 
   const toolsUrl = (() => {
     if (!accountUrl) return null;
     try {
-      return new URL("/", accountUrl).toString();
+      const url = new URL("/", accountUrl);
+      if (url.origin === account) url.searchParams.set("lang",lang);
+      return url.toString();
     } catch {
       return null;
     }
@@ -58,7 +62,7 @@ export function AccountMenu({ email, accountUrl }: { email: string; accountUrl: 
         className="menu-trigger"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label="Account"
+        aria-label={text("myAccount")}
         onClick={() => setOpen((value) => !value)}
       >
         <span className="avatar" aria-hidden>
@@ -80,18 +84,18 @@ export function AccountMenu({ email, accountUrl }: { email: string; accountUrl: 
           {toolsUrl && (
             <a role="menuitem" className="menu-item" href={toolsUrl}>
               <LayoutGrid aria-hidden />
-              Your tools
+              {text("toolsLabel")}
             </a>
           )}
           {accountUrl && (
             <a role="menuitem" className="menu-item" href={accountUrl} target="_blank" rel="noreferrer">
               <ExternalLink aria-hidden />
-              Your account
+              {text("myAccount")}
             </a>
           )}
           <button role="menuitem" type="button" className="menu-item" onClick={leave} disabled={leaving}>
             <LogOut aria-hidden />
-            {leaving ? "Signing out…" : "Sign out"}
+            {leaving ? "…" : text("logoutLabel")}
           </button>
         </div>
       )}
