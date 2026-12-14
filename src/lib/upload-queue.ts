@@ -13,6 +13,7 @@
  * (`chunked-upload.ts`) never learns that encryption exists.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { failureMessage } from "./i18n";
 import { toast } from "@/lib/toast";
 import { uploadFileInChunks, type UploadHandle, type UploadResult } from "@/lib/chunked-upload";
 import {
@@ -148,7 +149,8 @@ export function useUploadQueue({
       // `fuenteCifrada` is asynchronous (it encrypts the header), so the handle
       // is assembled in two steps: the outer promise chains source → transport,
       // and `abort` is re-pointed at the real transport as soon as it exists.
-      const control: { abort: () => void } = { abort: () => {} };
+      let cancelled = false;
+      const control = { abort: () => { cancelled = true; } };
       const promise: Promise<UploadResult & { encrypted: boolean }> = (async () => {
         if (!opts.encrypt) {
           const inner = uploadFileInChunks(file, {
@@ -163,6 +165,7 @@ export function useUploadQueue({
         }
         const previousKey = claveEnVuelo(file) ?? undefined;
         const source = await fuenteCifrada(file, previousKey);
+        if (cancelled) throw new Error("ABORTED");
         apuntarClaveEnVuelo(file, source.fragmento);
         const inner = uploadFileInChunks(file, {
           ttlHours: opts.ttlHours,
@@ -189,7 +192,6 @@ export function useUploadQueue({
         .then((result) => {
           const current = queue.current.find((it) => it.key === key);
           update(key, { state: "done", result, loaded: current?.total ?? result.size });
-          toast.success("Uploaded", file.name);
           options.current.onCompleted?.();
         })
         .catch((error: unknown) => {
@@ -207,7 +209,7 @@ export function useUploadQueue({
             update(key, { state: "cancelled" });
           } else {
             update(key, { state: "error", error: message });
-            toast.error(file.name, message);
+            toast.error(file.name, failureMessage(message));
           }
         })
         .finally(() => {
@@ -245,8 +247,10 @@ export function useUploadQueue({
   );
 
   const cancel = useCallback((key: string) => {
-    handles.current.get(key)?.abort();
-  }, []);
+    const item = queue.current.find(it => it.key === key);
+    if (item?.state === "pending") update(key, { state: "cancelled" });
+    else handles.current.get(key)?.abort();
+  }, [update]);
 
   /** Puts a failed or cancelled item back at the end of the queue. */
   const retry = useCallback(

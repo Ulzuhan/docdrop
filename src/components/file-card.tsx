@@ -1,14 +1,15 @@
 import { useState } from "react";
-import { Download, Loader, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Dialog } from "@/components/ui/dialog";
-import { Ring } from "@/components/ui/ring";
-import { FileIcon } from "@/components/file-icon";
-import { LinkActions } from "@/components/link-actions";
+import { Download, Infinity as Unlimited, Loader, Lock, Trash2 } from "lucide-react";
+import { Button } from "./ui/button";
+import { Dialog } from "./ui/dialog";
+import { Ring } from "./ui/ring";
+import { FileIcon } from "./file-icon";
+import { LinkActions } from "./link-actions";
 import { deleteFile, type FileInfo } from "@/lib/api";
 import { entradaLlavero } from "@/lib/e2ee-client";
 import { fileKind } from "@/lib/file-kind";
-import { formatAgo, formatBytes, formatRemaining, formatRemainingCompact, lifeElapsed } from "@/lib/format";
+import { formatAgo, formatBytes, formatDateTime, formatRemaining, lifeElapsed } from "@/lib/format";
+import { translate, useCopy } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 
 interface Props {
@@ -19,130 +20,78 @@ interface Props {
   onDeleted: (id: string) => void;
 }
 
+// Decrypted filenames are for local rendering and filtering only.
+export function displayName(file: FileInfo) {
+  return file.encrypted ? (entradaLlavero(file.id)?.name ?? translate("encryptedFile")) : file.originalName;
+}
+
 export function FileCard({ file, now, selected, onToggle, onDeleted }: Props) {
+  const t = useCopy();
   const [confirm, setConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
-
-  /**
-   * An encrypted file comes from the server with a placeholder name: the real
-   * one only exists in the keyring of the browser it was uploaded from. That
-   * keyring also decides which link is copied: without the key fragment, a link
-   * copied from another device opens nothing, and it is better to say so.
-   */
   const keyring = file.encrypted ? entradaLlavero(file.id) : null;
-  const name = file.encrypted ? (keyring?.name ?? "Encrypted file") : file.originalName;
-  const path = `/d/${file.id}${keyring ? `#${keyring.k}` : ""}`;
+  const name = displayName(file);
+  const path = "/d/" + file.id + (keyring ? "#" + keyring.k : "");
   const missingKey = Boolean(file.encrypted && !keyring);
-  const kind = file.encrypted ? "encrypted" : fileKind(file.mimeType, file.originalName);
-
+  const kind = missingKey ? "encrypted" : fileKind(file.mimeType, name);
   const remaining = formatRemaining(file.expiresAt, now);
   const left = 1 - lifeElapsed(file.uploadedAt, file.expiresAt, now);
   const soon = file.expiresAt - now < 3_600_000;
+  const available = file.expiresAt > now && (!file.maxDownloads || file.downloadCount < file.maxDownloads);
 
   async function remove() {
     setDeleting(true);
     if (await deleteFile(file.id)) {
       setConfirm(false);
       onDeleted(file.id);
-      toast.success("File deleted", name);
+      toast.success(t("deleted"), name);
     } else {
-      toast.error("Could not delete it");
+      toast.error(t("deleteFail"));
       setDeleting(false);
     }
   }
 
   return (
     <li className="fc" data-file-id={file.id} data-selected={selected || undefined}>
-      <div className="fc-check">
-        {/* The ZIP is built by the server, which can only pack unreadable
-            ciphertext out of an encrypted bundle: those stay out of the selection. */}
-        <input
-          type="checkbox"
-          checked={selected}
-          onChange={() => onToggle(file.id)}
-          aria-label={`Select ${name}`}
-          disabled={Boolean(file.encrypted)}
-          title={file.encrypted ? "Encrypted files cannot be zipped by the server" : "Select to download several as a ZIP"}
-        />
-      </div>
-
-      <FileIcon kind={kind} className="fc-icon" />
-
       <div className="fc-main">
-        <a className="fc-name" href={path} title={name} target="_blank" rel="noopener">
-          {name}
-        </a>
-        <div className="fc-meta">
-          <span className="num">{formatBytes(file.size)}</span>
-          <span>{formatAgo(file.uploadedAt, now)}</span>
-          {file.uploadedBy && (
-            <span className="truncate" style={{ maxWidth: "11rem" }}>
-              by {file.uploadedBy}
-            </span>
-          )}
-          {file.maxDownloads > 0 && (
-            <span className="num">
-              {file.downloadCount}/{file.maxDownloads} downloads
-            </span>
-          )}
-          {file.encrypted &&
-            (missingKey ? (
-              <span className="warn">key lives in the browser it was uploaded from</span>
-            ) : (
-              <span>encrypted</span>
-            ))}
+        {file.encrypted ? <span className="file-lock" title={t("zipDisabled")}><Lock size={15} aria-label={t("encrypted")} /></span> :
+          <input type="checkbox" checked={selected} disabled={!available} onChange={() => onToggle(file.id)}
+            aria-label={t("select",{name})} title={t("zipHint")} />}
+        <FileIcon kind={kind} />
+        <div className="fc-info">
+          <a className="fc-name truncate" href={path} title={name} target="_blank" rel="noopener">{name}</a>
+          <p className="fc-meta">
+            <span>{formatBytes(file.size)}</span> · {formatAgo(file.uploadedAt, now)}
+            {file.uploadedBy && <span> · {t("from",{name:file.uploadedBy})}</span>}
+          </p>
+          {missingKey && <p className="missing-key">{t("keyMissing")}</p>}
         </div>
       </div>
-
+      <div className="fc-time" data-soon={soon} title={formatDateTime(file.expiresAt)}>
+        <Ring fraction={left} size={17} stroke={2.4} tone={soon ? "danger" : undefined}
+          title={available ? t("expiresIn",{time:remaining}) : t("expired")} />
+        {remaining}
+      </div>
+      <div className="fc-count num" role="group" aria-label={t("downloads")}>
+        <Download size={15} aria-hidden />{file.downloadCount} <span>/</span>
+        {file.maxDownloads || <Unlimited size={16} aria-label={t("unlimited")} />}
+      </div>
       <div className="fc-actions">
-        {/* Without the key there is nothing to share: a link missing its secret
-            half opens a "key is missing" screen. */}
-        {!missingKey && <LinkActions path={path} title={name} />}
-        <a
-          className="btn btn-ghost btn-icon"
-          href={file.encrypted ? path : `/api/download/${file.id}`}
-          target={file.encrypted ? "_blank" : undefined}
-          rel={file.encrypted ? "noopener" : undefined}
-          aria-label={`Download ${name}`}
-          title="Download"
-        >
-          <Download />
-        </a>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="btn-danger-hover"
-          aria-label={`Delete ${name}`}
-          title="Delete"
-          onClick={() => setConfirm(true)}
-        >
-          <Trash2 />
-        </Button>
+        {!missingKey && available && <>
+          <LinkActions path={path} title={name} size="icon-sm" />
+          <a className="btn btn-ghost btn-icon-sm" href={file.encrypted ? path : "/api/download/" + file.id}
+            target={file.encrypted ? "_blank" : undefined} rel={file.encrypted ? "noopener" : undefined}
+            aria-label={t("download")+" "+name} title={t("download")}><Download /></a>
+        </>}
+        <Button variant="ghost" size="icon-sm" className="btn-danger-hover" aria-label={t("delete")+" "+name}
+          title={t("delete")} onClick={() => setConfirm(true)}><Trash2 /></Button>
       </div>
-
-      <div className="fc-ring">
-        <Ring
-          fraction={left}
-          label={formatRemainingCompact(file.expiresAt, now)}
-          tone={soon ? "danger" : undefined}
-          title={`Expires in ${remaining}`}
-        />
-      </div>
-
-      <Dialog
-        open={confirm}
-        onClose={() => setConfirm(false)}
-        size="sm"
-        title="Delete this file?"
-        description={`“${name}” will be gone for good. Anyone holding its link will find it unavailable.`}
-      >
+      <Dialog open={confirm} onClose={() => setConfirm(false)} size="sm" title={t("confirmDelete")}
+        description={t("deleteHint",{name})}>
         <div className="dialog-actions">
-          <Button variant="ghost" onClick={() => setConfirm(false)}>
-            Keep it
-          </Button>
+          <Button variant="ghost" onClick={() => setConfirm(false)}>{t("cancel")}</Button>
           <Button variant="danger" data-action="confirm-delete" onClick={remove} disabled={deleting}>
-            {deleting ? <Loader className="spin" /> : <Trash2 />}
-            Delete
+            {deleting ? <Loader className="spin" /> : <Trash2 />}{t("delete")}
           </Button>
         </div>
       </Dialog>

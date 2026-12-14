@@ -1,8 +1,10 @@
+import { useCopy } from "@/lib/i18n";
 import { Compass } from "lucide-react";
 import { Header } from "@/components/header";
 import { LinkButton } from "@/components/ui/button";
 
 export function NotFoundPage() {
+  const t = useCopy();
   return (
     <>
       <Header />
@@ -12,13 +14,10 @@ export function NotFoundPage() {
             <Compass aria-hidden />
             404
           </span>
-          <h1>Nothing at this address</h1>
-          <p>
-            The page you asked for does not exist. Shared download links open at{" "}
-            <code>/d/…</code>.
-          </p>
+          <h1>{t("notHere")}</h1>
+          <p>{t("pageHint")}</p>
           <LinkButton href="/" variant="primary">
-            Go to DocDrop
+            {t("home")}
           </LinkButton>
         </div>
       </main>

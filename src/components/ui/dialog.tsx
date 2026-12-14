@@ -1,3 +1,4 @@
+import { useCopy } from "@/lib/i18n";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,7 @@ interface Props {
  * Content mounts when it opens, so a panel starts fresh every time.
  */
 export function Dialog({ open, onClose, title, description, size = "md", children }: Props) {
+  const t = useCopy();
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -50,7 +52,7 @@ export function Dialog({ open, onClose, title, description, size = "md", childre
                 {title && <h2 id={titleId}>{title}</h2>}
                 {description && <p>{description}</p>}
               </div>
-              <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}>
+              <Button variant="ghost" size="icon-sm" aria-label={t("close")} onClick={onClose}>
                 <X />
               </Button>
             </div>

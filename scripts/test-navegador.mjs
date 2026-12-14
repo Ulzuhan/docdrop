@@ -131,6 +131,12 @@ pagina.on("response", (r) => {
   if (r.status() >= 400 && new URL(r.url()).origin === BASE) fallosDeRed.push(`${r.status()} ${r.url()}`);
 });
 
+async function cambiarIdioma(p, idioma) {
+  await p.locator(".kn-languages summary").click();
+  await p.locator('.kn-languages a[lang="' + idioma + '"]').click();
+  await p.waitForFunction(lang => document.documentElement.lang === lang, idioma);
+}
+
 try {
   // ── La portada ────────────────────────────────────────────────────
   console.log("\nLa portada");
@@ -162,8 +168,7 @@ try {
 
   const barra = pagina.locator("header.kn");
   for (const idioma of ["es", "fr", "de", "en"]) {
-    await barra.locator(".kn-languages summary").click();
-    await barra.locator('.kn-languages a[lang="' + idioma + '"]').click();
+    await cambiarIdioma(pagina, idioma);
     check("idioma del selector " + idioma, await barra.getAttribute("lang"), idioma);
   }
   await barra.locator(".kn-trigger").click();
@@ -204,6 +209,25 @@ try {
     await menu.locator('a[href="https://idp.example.invalid/if/user/"]').count(), 1);
   await pagina.keyboard.press("Escape");
 
+  // El idioma cambia la interfaz sin perder las opciones del próximo envío.
+  await pagina.locator('.opts [role=radio]').nth(1).click();
+  await pagina.setViewportSize({ width: 360, height: 790 });
+  for (const [idioma, titulo] of Object.entries({
+    es: "Enviar archivos", fr: "Envoyer des fichiers", de: "Dateien senden", en: "Share files",
+  })) {
+    await cambiarIdioma(pagina, idioma);
+    check("título del panel en " + idioma, await pagina.locator("main h1").innerText(), titulo);
+    check("el panel cabe en móvil en " + idioma,
+      await pagina.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    check("la caducidad elegida se conserva en " + idioma,
+      await pagina.locator('.opts [role=radio]').nth(1).getAttribute("aria-checked"), "true");
+  }
+  await pagina.locator(".tools > button").click();
+  check("la explicación del enlace de invitado se ve en móvil",
+    await pagina.locator("dialog[open] .dialog-head p").isVisible(), true);
+  await pagina.keyboard.press("Escape");
+  await pagina.setViewportSize({ width: 1280, height: 840 });
+
   // ── Subir cifrado, y comprobar la integridad de verdad ────────────
   console.log("\nSubir con cifrado y recuperar el fichero");
   const contenido = randomBytes(64 * 1024);
@@ -242,6 +266,10 @@ try {
   await receptor.goto(`${BASE}${enlace}`, { waitUntil: "networkidle" });
   check("la página de descarga enseña el nombre real, descifrado en el navegador",
     (await receptor.locator("body").innerText()).includes("secreto.bin"), true);
+
+  await cambiarIdioma(receptor, "de");
+  check("el selector mantiene el enlace completo con la clave", receptor.url() === BASE + enlace, true);
+  await cambiarIdioma(receptor, "en");
 
   // Con el worker al mando, ésta es la ruta de descifrado EN FLUJO: el worker
   // tira de la página trozo a trozo y el navegador escribe al disco. Es la que
@@ -324,6 +352,37 @@ try {
   }
   check("y los ficheros desaparecen al borrarlos",
     await pagina.locator("li[data-file-id]").count(), 0);
+
+  // Congelar las dos primeras subidas deja la tercera a la espera, sin
+  // depender de la velocidad del disco ni del tamaño de los archivos.
+  console.log("\nLa cola de envío");
+  const pausa = Promise.withResolvers();
+  let iniciadas = 0;
+  const inicio = BASE + "/api/upload/init";
+  await pagina.route(inicio, async ruta => {
+    iniciadas++;
+    await pausa.promise;
+    await ruta.continue();
+  });
+  try {
+    await pagina.locator(".dz input[type=file]").first().setInputFiles(
+      ["uno", "dos", "tres"].map(name => ({ name: name + ".txt", mimeType: "text/plain", buffer: randomBytes(128) }))
+    );
+    await pagina.locator('.qi[data-state="uploading"]').nth(1).waitFor();
+    await pagina.locator('.qi[data-state="pending"] button').click();
+    await cambiarIdioma(pagina, "fr");
+    check("la cancelación sobrevive al cambio de idioma",
+      await pagina.locator('.qi[data-state="cancelled"]').count(), 1);
+  } finally {
+    pausa.resolve();
+  }
+  await pagina.locator('.qi[data-state="done"]').nth(1).waitFor();
+  check("no se inicia el envío cancelado", iniciadas, 2);
+  await pagina.locator('.qi[data-state="cancelled"] button').first().click();
+  await pagina.locator('.qi[data-state="done"]').nth(2).waitFor();
+  check("el reintento lo envía una sola vez", iniciadas, 3);
+  await pagina.unroute(inicio);
+  await cambiarIdioma(pagina, "en");
 
   // El botón de salir de verdad, no una llamada a la API: es lo que se pulsa.
   await pagina.locator('button[aria-haspopup="menu"]').first().click();

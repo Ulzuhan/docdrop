@@ -1,3 +1,4 @@
+import { useCopy } from "@/lib/i18n";
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { Dialog } from "@/components/ui/dialog";
@@ -11,6 +12,7 @@ interface Props {
 }
 
 export function QrDialog({ open, onClose, path, filename }: Props) {
+  const t = useCopy();
   const [qr, setQr] = useState<{ url: string; dataUrl: string } | null>(null);
 
   useEffect(() => {
@@ -36,17 +38,17 @@ export function QrDialog({ open, onClose, path, filename }: Props) {
   }, [open, path]);
 
   return (
-    <Dialog open={open} onClose={onClose} size="sm" title="Scan to open" description={filename ?? "Point a phone camera at it"}>
+    <Dialog open={open} onClose={onClose} size="sm" title={t("scan")} description={filename ?? t("scanHint")}>
       <div className="qr">
         {qr ? (
-          <img src={qr.dataUrl} alt={`QR code for the link${filename ? ` to ${filename}` : ""}`} className="qr-img" />
+          <img src={qr.dataUrl} alt={t("qrAlt")} className="qr-img" />
         ) : (
           <div className="qr-img qr-empty">
             <span className="spinner" aria-hidden />
           </div>
         )}
         <p className="qr-url mono break">{qr?.url ?? ""}</p>
-        <CopyLinkButton path={path} label="Copy link" variant="secondary" size="md" className="btn-block" />
+        <CopyLinkButton path={path} label={t("copy")} variant="secondary" size="md" className="btn-block" />
       </div>
     </Dialog>
   );

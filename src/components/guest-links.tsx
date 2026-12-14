@@ -1,3 +1,4 @@
+import { useCopy } from "@/lib/i18n";
 import { useEffect, useState, type FormEvent } from "react";
 import { Hourglass, Inbox, Loader, Trash2, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -6,9 +7,9 @@ import { Segmented } from "@/components/ui/segmented";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LinkBox } from "@/components/link-box";
 import { CopyLinkButton, absoluteUrl } from "@/components/link-actions";
-import { TTL_OPTIONS } from "@/components/upload-options";
+import { ttlOptions } from "@/components/upload-options";
 import { createGuestLink, fetchGuestLinks, revokeGuestLink, type GuestLink } from "@/lib/api";
-import { formatRemaining, plural } from "@/lib/format";
+import { formatRemaining } from "@/lib/format";
 import { toast } from "@/lib/toast";
 import { useNow } from "@/lib/use-now";
 
@@ -17,18 +18,20 @@ import { useNow } from "@/lib/use-now";
  * are alive, revoke the ones that should not be.
  */
 export function GuestLinksButton() {
+  const t = useCopy();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant="secondary" onClick={() => setOpen(true)}>
+      <Button variant="secondary" aria-label={t("receive")} onClick={() => setOpen(true)}>
         <Inbox aria-hidden />
-        Receive files
+        <span className="receive-full">{t("receive")}</span>
+        <span className="receive-short">{t("receiveShort")}</span>
       </Button>
       <Dialog
         open={open}
         onClose={() => setOpen(false)}
-        title="Guest upload links"
-        description="Whoever holds one can send files to you — nothing else — until it expires or you revoke it. What they send shows up in your list."
+        title={t("guestLinks")}
+        description={t("guestDesc")}
       >
         <GuestLinksPanel />
       </Dialog>
@@ -38,6 +41,7 @@ export function GuestLinksButton() {
 
 /** Mounts with the dialog, so its state and clock start fresh on every open. */
 function GuestLinksPanel() {
+  const t = useCopy();
   const [links, setLinks] = useState<GuestLink[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
@@ -64,7 +68,7 @@ function GuestLinksPanel() {
     const result = await createGuestLink({ ttlHours: ttl, label: label.trim() });
     setCreating(false);
     if (!result.ok) {
-      toast.error(result.error);
+      toast.error(t("guestFailed"));
       return;
     }
     setLabel("");
@@ -74,18 +78,18 @@ function GuestLinksPanel() {
     // button is the whole flow, so the copy happens here.
     try {
       await navigator.clipboard.writeText(absoluteUrl(`/guest/${result.link.token}`));
-      toast.success("Guest link created and copied");
+      toast.success(t("guestCopied"));
     } catch {
-      toast.success("Guest link created");
+      toast.success(t("guestCreated"));
     }
   }
 
   async function revoke(link: GuestLink) {
     if (await revokeGuestLink(link.token)) {
       setLinks((prev) => prev.filter((l) => l.token !== link.token));
-      toast.success("Guest link revoked", link.label || undefined);
+      toast.success(t("revoked"), link.label || undefined);
     } else {
-      toast.error("Could not revoke the link");
+      toast.error(t("revokeFailed"));
     }
   }
 
@@ -94,41 +98,41 @@ function GuestLinksPanel() {
       <form onSubmit={create} className="gl-form">
         <div>
           <label className="label" htmlFor="guest-label">
-            For whom <span className="faint">(optional)</span>
+            {t("forWhom")} <span className="faint">{t("optional")}</span>
           </label>
           <input
             id="guest-label"
             className="input"
             value={label}
             onChange={(event) => setLabel(event.target.value)}
-            placeholder="e.g. Marta"
+            placeholder={t("example")}
             maxLength={40}
             autoComplete="off"
           />
         </div>
-        <Segmented id="guest-ttl" label="Link lifetime" icon={<Hourglass aria-hidden />} options={TTL_OPTIONS} value={ttl} onChange={setTtl} />
+        <Segmented id="guest-ttl" label={t("expire")} icon={<Hourglass aria-hidden />} options={ttlOptions()} value={ttl} onChange={setTtl} />
         <Button type="submit" variant="primary" block disabled={creating}>
           {creating ? <Loader className="spin" /> : <UserPlus />}
-          Create link
+          {t("create")}
         </Button>
       </form>
 
       <div className="gl-list">
-        <p className="card-title">Active links</p>
+        <p className="card-title">{t("active")}</p>
         {loading ? (
           <Skeleton style={{ height: 56 }} />
         ) : links.length === 0 ? (
-          <p className="gl-empty">No active guest links.</p>
+          <p className="gl-empty">{t("noGuests")}</p>
         ) : (
           <ul className="gl-items">
             {links.map((link) => (
               <li key={link.token} className="gl-item" data-fresh={fresh === link.token || undefined}>
                 <div className="gl-item-row">
                   <div className="gl-item-main">
-                    <p className="gl-item-name truncate">{link.label || "Unnamed link"}</p>
+                    <p className="gl-item-name truncate">{link.label || t("unnamed")}</p>
                     <p className="gl-item-sub num">
-                      expires in {formatRemaining(link.expiresAt, now)}
-                      {link.uploadCount > 0 && ` · ${plural(link.uploadCount, "upload")}`}
+                      {t("expiresIn",{time:formatRemaining(link.expiresAt, now)})}
+                      {link.uploadCount > 0 && ` · ${t("uploaded")+" · "+link.uploadCount}`}
                     </p>
                   </div>
                   <CopyLinkButton path={`/guest/${link.token}`} size="icon-sm" />
@@ -136,8 +140,8 @@ function GuestLinksPanel() {
                     variant="ghost"
                     size="icon-sm"
                     className="btn-danger-hover"
-                    aria-label={`Revoke ${link.label || "link"}`}
-                    title="Revoke"
+                    aria-label={t("revoke")+" "+(link.label || t("unnamed"))}
+                    title={t("revoke")}
                     onClick={() => revoke(link)}
                   >
                     <Trash2 />

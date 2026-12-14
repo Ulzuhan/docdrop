@@ -1,3 +1,6 @@
+import { useEffect } from "react";
+import { useLocale } from "@/navigation/locale";
+import { useCopy } from "@/lib/i18n";
 import { Footer } from "@/components/footer";
 import { ServiceWorkerRegistration } from "@/components/service-worker";
 import { Toaster } from "@/components/ui/toaster";
@@ -16,6 +19,15 @@ import { NotFoundPage } from "@/screens/not-found";
  */
 export function App() {
   const data = document.getElementById("app")?.dataset ?? ({} as DOMStringMap);
+
+  const { lang } = useLocale();
+  const t = useCopy();
+  const title = t(data.page === "guest" ? "upload" : data.page === "download" ? "download" :
+    data.page === "notfound" ? "notHere" : "send");
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title = title + " · DocDrop";
+  }, [title, lang]);
 
   let screen;
   switch (data.page) {

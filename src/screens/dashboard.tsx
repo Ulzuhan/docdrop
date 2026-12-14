@@ -8,6 +8,7 @@ import { UploadOptions } from "@/components/upload-options";
 import { UploadQueue } from "@/components/upload-queue";
 import { SIGN_IN_URL, fetchFiles, type FileInfo, type StorageInfo } from "@/lib/api";
 import { usePasteFiles, useWindowDrop } from "@/lib/dropzone";
+import { useCopy, translate } from "@/lib/i18n";
 import { toast } from "@/lib/toast";
 import { useUploadQueue } from "@/lib/upload-queue";
 import { useNow } from "@/lib/use-now";
@@ -17,6 +18,8 @@ import { useNow } from "@/lib/use-now";
  * them burn down. The server decided there is a session before rendering this.
  */
 export function Dashboard({ email, accountUrl }: { email: string; accountUrl: string | null }) {
+  const t = useCopy();
+  const [failed, setFailed] = useState(false);
   const [ttl, setTtl] = useState(24);
   const [maxDownloads, setMaxDownloads] = useState(0);
   // Encrypted by default. Turning it off is a per-upload decision, asked every
@@ -60,9 +63,11 @@ export function Dashboard({ email, accountUrl }: { email: string; accountUrl: st
       if (cancelled) return;
       if (!result.ok) {
         if (result.unauthorized) window.location.href = SIGN_IN_URL;
+        setFailed(true);
         setLoading(false);
         return;
       }
+      setFailed(false);
       setFiles(result.files);
       setStorage(result.storage);
       setSelected((prev) => {
@@ -88,7 +93,7 @@ export function Dashboard({ email, accountUrl }: { email: string; accountUrl: st
     if (!shared) return;
     window.history.replaceState({}, "", "/");
     if (shared === "error") {
-      toast.error("Could not receive the shared file");
+      toast.error(translate("sharedFail"));
       return;
     }
     let cancelled = false;
@@ -100,7 +105,7 @@ export function Dashboard({ email, accountUrl }: { email: string; accountUrl: st
         const blob = await res.blob();
         if (!cancelled) enqueue([new File([blob], name, { type: blob.type })]);
       } catch {
-        toast.error("Could not read the shared file");
+        toast.error(translate("sharedRead"));
       }
     })();
     return () => {
@@ -118,15 +123,15 @@ export function Dashboard({ email, accountUrl }: { email: string; accountUrl: st
       <main className="container dash pb-safe">
         <div className="dash-head rise">
           <div>
-            <h1>Share a file</h1>
-            <p>Drop it, send the link, and let it burn out on its own.</p>
+            <h1>{t("send")}</h1>
+            <p>{t("sub")}</p>
           </div>
           <div className="tools">
             <GuestLinksButton />
           </div>
         </div>
 
-        <section aria-label="Upload files">
+        <section aria-label={t("upload")}>
           <div className="dash-grid">
             <Dropzone onFiles={enqueue} dragging={dragging} />
             <UploadOptions
@@ -138,7 +143,7 @@ export function Dashboard({ email, accountUrl }: { email: string; accountUrl: st
               setEncrypt={setEncrypt}
             />
           </div>
-          <div className="dash-queue">
+          <div className="dash-queue" id="transfer-queue">
             <UploadQueue
               items={items}
               onCancel={cancel}
@@ -152,11 +157,14 @@ export function Dashboard({ email, accountUrl }: { email: string; accountUrl: st
         <FileList
           files={files}
           loading={loading}
+          failed={failed}
+          retry={refresh}
           now={now}
           selected={selected}
           onToggle={toggleSelected}
           onClearSelection={clearSelection}
           onDeleted={(id) => {
+            for (const item of items) if (item.result?.id === id) remove(item.key);
             setFiles((prev) => prev.filter((f) => f.id !== id));
             refresh();
           }}

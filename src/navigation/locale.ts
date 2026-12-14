@@ -56,3 +56,6 @@ export function useLocale(){
   }));
   return {lang,text,labs,account,destinations};
 }
+
+/** Formatting helpers and async feedback must follow the live selection. */
+export function currentLocale() { return language; }
