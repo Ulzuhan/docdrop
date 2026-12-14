@@ -11,6 +11,7 @@ import "./styles/base.css";
 import "./styles/components.css";
 import "./styles/screens.css";
 import "./navigation/nav.css";
+import "./styles/workspace.css";
 import "./navigation/nav.js";
 
 import { App } from "./app";

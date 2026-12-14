@@ -35,26 +35,12 @@ body:has(dialog[open]) {
   min-height: 100dvh;
 }
 
-/* The canvas behind everything: two soft glows, ember and ice, and a faint
-   dot grid that fades out down the page. */
 .canvas {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background:
-    radial-gradient(60rem 36rem at 12% -10%, var(--accent-soft), transparent 65%),
-    radial-gradient(48rem 30rem at 100% 10%, var(--ice-soft), transparent 68%);
-}
-.canvas::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image: radial-gradient(var(--line-2) 1px, transparent 1.2px);
-  background-size: 28px 28px;
-  opacity: 0.5;
-  -webkit-mask-image: linear-gradient(to bottom, black, transparent 60rem);
-  mask-image: linear-gradient(to bottom, black, transparent 60rem);
+  background: radial-gradient(60rem 30rem at 55% 0%, var(--aura), transparent);
 }
 
 main {
@@ -167,13 +153,8 @@ kbd,
 
 /* Layout rhythm. */
 .container {
-  width: min(100% - 2rem, 74rem);
+  width: min(92%, 1220px);
   margin-inline: auto;
-}
-@media (min-width: 640px) {
-  .container {
-    width: min(100% - 3rem, 74rem);
-  }
 }
 .container-md {
   width: min(100% - 2rem, 46rem);

@@ -1,5 +1,7 @@
 import type { MouseEvent } from "react";
-import { ArrowDownToLine, CloudUpload, FilePlus2, FolderUp } from "lucide-react";
+import { TransferArt } from "./transfer-art";
+import { useCopy } from "@/lib/i18n";
+import { ArrowDownToLine, Plus, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { usePickers } from "@/lib/dropzone";
 import { cx } from "@/lib/cx";
@@ -17,6 +19,7 @@ interface Props {
  * are the explicit way in, and the window around it accepts drops too.
  */
 export function Dropzone({ onFiles, dragging, folders = true, compact = false }: Props) {
+  const t = useCopy();
   const { fileInput, folderInput, openFiles, openFolder, onChange } = usePickers(onFiles);
 
   function onPanelClick(event: MouseEvent<HTMLDivElement>) {
@@ -50,11 +53,9 @@ export function Dropzone({ onFiles, dragging, folders = true, compact = false }:
       )}
 
       <div className="dz-body">
-        <div className="dz-orb" aria-hidden>
-          {dragging ? <ArrowDownToLine /> : <CloudUpload />}
-        </div>
-        <p className="dz-title">{dragging ? "Release to upload" : "Drop files here"}</p>
-        <p className="dz-sub">{folders ? "Several at once, whole folders too" : "Several at once"} · up to 10 GB each</p>
+        <TransferArt />
+        <h2 className="dz-title">{t(dragging ? "release" : "drop")}</h2>
+        <p className="dz-sub">{t("dropNote")}</p>
         <div className="dz-actions">
           <Button
             variant="primary"
@@ -63,8 +64,7 @@ export function Dropzone({ onFiles, dragging, folders = true, compact = false }:
               openFiles();
             }}
           >
-            <FilePlus2 />
-            Choose files
+            <Plus />{t("pick")}
           </Button>
           {folders && (
             <Button
@@ -74,14 +74,11 @@ export function Dropzone({ onFiles, dragging, folders = true, compact = false }:
                 openFolder();
               }}
             >
-              <FolderUp />
-              Choose a folder
+              <FolderOpen />{t("folder")}
             </Button>
           )}
         </div>
-        <p className="dz-fine">
-          Paste works too. If the connection drops, pick the same file again and it resumes.
-        </p>
+        <p className="dz-fine">{t("paste")} <kbd>{/Mac|iPad|iPhone/.test(navigator.platform) ? "⌘" : "Ctrl"}</kbd> <kbd>V</kbd></p>
       </div>
     </div>
   );
@@ -89,14 +86,14 @@ export function Dropzone({ onFiles, dragging, folders = true, compact = false }:
 
 /** Full-window overlay while a file is dragged across the page. */
 export function DropOverlay({ show }: { show: boolean }) {
+  const t = useCopy();
   if (!show) return null;
   return (
     <div className="drop-overlay" aria-hidden>
       <div className="drop-overlay-frame">
         <ArrowDownToLine />
         <span>
-          Drop anywhere to upload
-          <small>Encrypted in your browser before it leaves</small>
+          {t("dropAny")}
         </span>
       </div>
     </div>

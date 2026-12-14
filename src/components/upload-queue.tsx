@@ -1,11 +1,13 @@
-import { Check, CircleCheck, KeyRound, Lock, RotateCcw, X } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { useCopy, failureMessage } from "@/lib/i18n";
+import { Check, CircleAlert, CircleCheck, KeyRound, Lock, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { FileIcon } from "@/components/file-icon";
 import { LinkBox } from "@/components/link-box";
 import { QrButton, ShareButton } from "@/components/link-actions";
 import { fileKind } from "@/lib/file-kind";
-import { formatBytes, formatEta, formatRate, plural } from "@/lib/format";
+import { formatBytes, formatEta, formatRate, formatRemaining } from "@/lib/format";
 import type { QueueItem } from "@/lib/upload-queue";
 import { useNow } from "@/lib/use-now";
 
@@ -25,7 +27,21 @@ interface Props {
 }
 
 export function UploadQueue({ items, onCancel, onRetry, onRemove, onClearFinished, guestMode = false }: Props) {
+  const t = useCopy();
   const now = useNow(1000);
+  const list = useRef<HTMLUListElement>(null);
+  const previous = useRef(0);
+  // On a phone the result would appear below both the picker and the settings.
+  // Reveal a newly added batch once. Progress updates must never steal the scroll.
+  useEffect(() => {
+    if (items.length > previous.current) {
+      const first = list.current?.children[previous.current];
+      if (first && first.getBoundingClientRect().top > window.innerHeight - 240) {
+        first.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+      }
+    }
+    previous.current = items.length;
+  }, [items.length]);
   if (items.length === 0) return null;
 
   const active = items.filter((i) => i.state === "uploading" || i.state === "pending");
@@ -37,30 +53,20 @@ export function UploadQueue({ items, onCancel, onRetry, onRemove, onClearFinishe
   const finished = items.some((i) => i.state !== "uploading" && i.state !== "pending");
 
   return (
-    <section aria-label="Upload queue" className="card queue">
+    <section aria-label={t("queue")} className="card queue">
       <div className="queue-head">
-        <div className="queue-head-row">
-          {active.length > 0 ? (
-            <span className="spinner" aria-hidden />
-          ) : (
-            <CircleCheck size={16} aria-hidden style={{ color: "var(--ok-text)" }} />
-          )}
-          <strong>
-            {active.length > 0
-              ? `Uploading ${items.length - active.length + 1} of ${items.length}`
-              : done.length === items.length
-                ? `${plural(done.length, "file")} uploaded`
-                : `${plural(done.length, "file")} uploaded, ${items.length - done.length} not`}
-          </strong>
-          {moving && <span className="muted">· keep this tab open</span>}
-          <span className="num">
-            {formatBytes(loadedBytes)} / {formatBytes(totalBytes)}
-          </span>
+        <div className="queue-head-row" role="status">
+          {active.length ? <span className="spinner" aria-hidden /> : done.length === items.length ?
+            <CircleCheck size={18} color="var(--ok-text)" aria-hidden /> : <CircleAlert size={18} aria-hidden />}
+          <strong>{active.length ? t(items.length === 1 ? "singleUpload" : "uploading", {n:done.length,total:items.length})
+            : done.length === items.length ? t(done.length === 1 ? "complete" : "completed", {n:done.length})
+            : t("incomplete",{n:done.length,total:items.length})}</strong>
+          {moving && <span className="muted">{t("stay")}</span>}
+          <span className="num">{formatBytes(loadedBytes)} / {formatBytes(totalBytes)}</span>
         </div>
-        {items.length > 1 && <Progress value={overall} live={moving} size="sm" label="Overall progress" />}
+        {items.length > 1 && <Progress value={overall} live={moving} size="sm" label={t("overall")} />}
       </div>
-
-      <ul className="queue-list" data-many={items.length > 1 || undefined}>
+      <ul ref={list} className="queue-list" data-many={items.length > 1 || undefined}>
         {items.map((item) => (
           <QueueRow
             key={item.key}
@@ -77,7 +83,7 @@ export function UploadQueue({ items, onCancel, onRetry, onRemove, onClearFinishe
       {finished && (
         <div className="queue-foot">
           <Button variant="ghost" size="sm" onClick={onClearFinished}>
-            Clear finished
+            {t("clearDone")}
           </Button>
         </div>
       )}
@@ -100,6 +106,7 @@ function QueueRow({
   onRetry: (key: string) => void;
   onRemove: (key: string) => void;
 }) {
+  const t = useCopy();
   const name = item.file.name;
   const kind = fileKind(item.file.type, name);
   const pct = item.state === "done" ? 100 : item.total > 0 ? (item.loaded / item.total) * 100 : 0;
@@ -119,45 +126,46 @@ function QueueRow({
             {name}
           </p>
           <p className="qi-status">
-            {item.state === "pending" && <span>Waiting for its turn</span>}
+            {item.state === "pending" && <span>{t("pending")}</span>}
             {item.state === "uploading" && (
               <>
                 <span className="num">
-                  {formatBytes(item.loaded)} of {formatBytes(item.total)} · {Math.round(pct)}%
+                  {formatBytes(item.loaded)} / {formatBytes(item.total)} · {Math.round(pct)}%
                 </span>
                 {rate > 0 && <span className="num">{formatRate(rate)}</span>}
                 {Number.isFinite(eta) && <span>{formatEta(eta)}</span>}
-                {item.resumed && <span className="ok">resumed</span>}
+                {item.resumed && <span className="ok">{t("resumed")}</span>}
               </>
             )}
             {item.state === "done" && (
               <>
                 <span className="num">{formatBytes(item.file.size)}</span>
+                {item.result?.expiresAt && <span>{t("expiresIn",{time:formatRemaining(item.result.expiresAt, now)})}</span>}
                 {item.result?.encrypted && (
                   <span className="ok">
                     <Lock size={11} aria-hidden style={{ display: "inline", verticalAlign: "-1px", marginRight: 4 }} />
-                    encrypted in your browser
+                    {t("localEncryption")}
                   </span>
                 )}
               </>
             )}
-            {item.state === "error" && <span className="err">{item.error ?? "Upload failed"}</span>}
-            {item.state === "cancelled" && <span>Cancelled</span>}
+            {item.state === "error" && <span className="err">{failureMessage(item.error)}</span>}
+            {item.state === "cancelled" && <span>{t("cancelled")}</span>}
           </p>
         </div>
 
         <div className="qi-actions">
           {(item.state === "uploading" || item.state === "pending") && (
-            <Button variant="ghost" size="icon-sm" aria-label={`Cancel ${name}`} title="Cancel" onClick={() => onCancel(item.key)}>
+            <Button variant="ghost" size="icon-sm" aria-label={t("cancel")+" "+name} title={t("cancel")} onClick={() => onCancel(item.key)}>
               <X />
             </Button>
           )}
           {(item.state === "error" || item.state === "cancelled") && (
             <>
-              <Button variant="ghost" size="icon-sm" aria-label={`Retry ${name}`} title="Retry" onClick={() => onRetry(item.key)}>
+              <Button variant="ghost" size="icon-sm" aria-label={t("retry")+" "+name} title={t("retry")} onClick={() => onRetry(item.key)}>
                 <RotateCcw />
               </Button>
-              <Button variant="ghost" size="icon-sm" aria-label={`Remove ${name} from the list`} title="Remove" onClick={() => onRemove(item.key)}>
+              <Button variant="ghost" size="icon-sm" aria-label={t("remove")+" "+name} title={t("remove")} onClick={() => onRemove(item.key)}>
                 <X />
               </Button>
             </>
@@ -169,7 +177,7 @@ function QueueRow({
             </>
           )}
           {item.state === "done" && (
-            <span className="qi-done-icon" aria-label="Uploaded" role="img">
+            <span className="qi-done-icon" aria-label={t("uploaded")} role="img">
               <Check />
             </span>
           )}
@@ -177,7 +185,7 @@ function QueueRow({
       </div>
 
       {(item.state === "uploading" || item.state === "pending") && (
-        <Progress value={pct} live={item.state === "uploading"} size="sm" label={`Progress of ${name}`} />
+        <Progress value={pct} live={item.state === "uploading"} size="sm" label={t("progress")+" "+name} />
       )}
 
       {item.state === "done" && item.result && !guestMode && <LinkBox path={item.result.downloadUrl} />}
@@ -186,9 +194,9 @@ function QueueRow({
         <div className="note" data-tone="ok">
           <p className="note-title">
             <CircleCheck aria-hidden />
-            Delivered
+            {t("delivered")}
           </p>
-          <p>Whoever gave you this link already sees it in their DocDrop and can download it from there. Nothing else to send.</p>
+          <p>{t("deliveredHint")}</p>
         </div>
       )}
 
@@ -199,11 +207,10 @@ function QueueRow({
         <div className="note" data-tone="ice">
           <p className="note-title">
             <KeyRound aria-hidden />
-            Send this link back — it is the only key
+            {t("sendKey")}
           </p>
           <p>
-            The file was encrypted in your browser before it left. Whoever asked for it cannot open it without this
-            link, and neither can the server. Copy it and send it to them.
+            {t("sendKeyHint")}
           </p>
           <LinkBox path={item.result.downloadUrl} />
         </div>

@@ -1,3 +1,4 @@
+import { useCopy } from "@/lib/i18n";
 import { useState, useSyncExternalStore } from "react";
 import { Check, Copy, QrCode, Share2 } from "lucide-react";
 import { Button, type ButtonSize, type ButtonVariant } from "@/components/ui/button";
@@ -19,6 +20,7 @@ interface Common {
 
 /** Copies the full link; the icon flips to a check for a moment. */
 export function CopyLinkButton({ path, label, size, variant, className }: Common & { label?: string }) {
+  const t = useCopy();
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -26,11 +28,11 @@ export function CopyLinkButton({ path, label, size, variant, className }: Common
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
-      toast.success("Link copied");
+      toast.success(t("linkCopied"));
       setTimeout(() => setCopied(false), 2000);
     } catch {
       // No clipboard (insecure context): at least show the URL.
-      toast.error("Could not copy", url);
+      toast.error(t("copyFail"), url);
     }
   }
 
@@ -39,12 +41,12 @@ export function CopyLinkButton({ path, label, size, variant, className }: Common
       variant={variant ?? (label ? "primary" : "ghost")}
       size={size ?? (label ? "sm" : "icon")}
       onClick={copy}
-      aria-label={label ? undefined : "Copy link"}
-      title={label ? undefined : "Copy link"}
+      aria-label={t("copy")}
+      title={label ? undefined : t("copy")}
       className={className}
     >
       {copied ? <Check /> : <Copy />}
-      {label && <span>{copied ? "Copied" : label}</span>}
+      {label && <span>{copied ? t("copied") : label}</span>}
     </Button>
   );
 }
@@ -55,6 +57,7 @@ export function CopyLinkButton({ path, label, size, variant, className }: Common
  * the browser supports it; on a desktop the copy button remains the way.
  */
 export function ShareButton({ path, title, size, variant, className }: Common & { title?: string }) {
+  const t = useCopy();
   const canShare = useSyncExternalStore(
     noopSubscribe,
     () => typeof navigator !== "undefined" && typeof navigator.share === "function",
@@ -68,12 +71,12 @@ export function ShareButton({ path, title, size, variant, className }: Common & 
       await navigator.share({ title: title || "DocDrop", text: title, url });
     } catch (error) {
       // Dismissing the sheet throws AbortError: not a failure worth reporting.
-      if ((error as Error)?.name !== "AbortError") toast.error("Could not share");
+      if ((error as Error)?.name !== "AbortError") toast.error(t("shareFail"));
     }
   }
 
   return (
-    <Button variant={variant ?? "ghost"} size={size ?? "icon"} onClick={share} aria-label="Share link" title="Share link" className={className}>
+    <Button variant={variant ?? "ghost"} size={size ?? "icon"} onClick={share} aria-label={t("share")} title={t("share")} className={className}>
       <Share2 />
     </Button>
   );
@@ -81,6 +84,7 @@ export function ShareButton({ path, title, size, variant, className }: Common & 
 
 /** Shows the link as a QR code: the fastest way to hand a file to the phone next to you. */
 export function QrButton({ path, filename, size, variant, className }: Common & { filename?: string }) {
+  const t = useCopy();
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -88,8 +92,8 @@ export function QrButton({ path, filename, size, variant, className }: Common & 
         variant={variant ?? "ghost"}
         size={size ?? "icon"}
         onClick={() => setOpen(true)}
-        aria-label="Show QR code"
-        title="Show QR code"
+        aria-label={t("qr")}
+        title={t("qr")}
         className={className}
       >
         <QrCode />
@@ -101,11 +105,12 @@ export function QrButton({ path, filename, size, variant, className }: Common & 
 
 /** Copy, share and QR, side by side. */
 export function LinkActions({ path, title, size }: { path: string; title?: string; size?: ButtonSize }) {
+  const t = useCopy();
   return (
     <>
+      <CopyLinkButton path={path} size="sm" label={t("copy")} variant="outline" className="fc-copy" />
       <ShareButton path={path} title={title} size={size} />
       <QrButton path={path} filename={title} size={size} />
-      <CopyLinkButton path={path} size={size} />
     </>
   );
 }

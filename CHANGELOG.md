@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.3.0 — 2026-12-14
+
+- Redesign the landing page, upload workspace, guest invitations and downloads
+  for desktop and mobile, with light and dark themes.
+- Use DocDrop in English, Spanish, French or German. Changing languages
+  preserves ongoing transfers, link settings and encrypted download links.
+- Search and sort recent files, check their time and downloads remaining,
+  and copy or share links from the file list.
+- Cancel a queued file before its transfer starts and retry it when ready.
+  The storage format, deployment settings and API are unchanged.
+
 ## 3.2.1 — 2026-12-14
 
 - Pass language and appearance to the other tools from the app switcher.

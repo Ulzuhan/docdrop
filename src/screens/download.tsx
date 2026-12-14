@@ -1,3 +1,5 @@
+import { useCopy } from "@/lib/i18n";
+import type { Message } from "@/lib/messages";
 import { useCallback, useEffect, useState } from "react";
 import { Download, Flame, KeyRound, Loader, Lock, Save, Share2, ShieldAlert, Clock } from "lucide-react";
 import { Header } from "@/components/header";
@@ -17,7 +19,7 @@ import {
   esIOS,
 } from "@/lib/e2ee-client";
 import { fileKind } from "@/lib/file-kind";
-import { formatBytes, formatDateTime, formatRemainingLong } from "@/lib/format";
+import { formatBytes, formatDateTime, formatRemaining } from "@/lib/format";
 import { routeParams } from "@/lib/navigation";
 import { useNow } from "@/lib/use-now";
 
@@ -58,6 +60,7 @@ function isMedia(type: string, family: "image" | "video" | "audio"): boolean {
  * allows it and in memory where it does not.
  */
 export function DownloadPage() {
+  const t = useCopy();
   const { id } = routeParams();
   const [state, setState] = useState<State>({ status: "loading" });
   const [downloading, setDownloading] = useState(false);
@@ -67,7 +70,7 @@ export function DownloadPage() {
   const [badKey, setBadKey] = useState(false);
   const [keyringName] = useState(() => entradaLlavero(id)?.name ?? null);
   const [decryptedName, setDecryptedName] = useState<string | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{key:Message; status?:number} | null>(null);
   const [ready, setReady] = useState<Decrypted | null>(null);
   const now = useNow();
 
@@ -131,10 +134,10 @@ export function DownloadPage() {
       return;
     }
     if (status === 429) {
-      setFailure("Too many downloads from your network right now. Try again in a minute.");
+      setFailure({key:"rate"});
       return;
     }
-    setFailure(`The server did not send the file (${status}). Try again in a moment.`);
+    setFailure({key:"serverError",status});
   }
 
   /** The decrypted file, handed over as a download or through the share sheet. */
@@ -193,7 +196,7 @@ export function DownloadPage() {
           }
           // No bytes out: trying in memory is safe. Continue below.
         } else {
-          setFailure("The download stopped part-way: the stored data does not verify. Ask whoever sent it to upload it again.");
+          setFailure({key:"downloadStopped"});
           setDownloading(false);
           return;
         }
@@ -222,7 +225,7 @@ export function DownloadPage() {
       // embedded browsers), the save button does the rest.
       if (!esIOS() && !entornoSinFlujo()) save(d);
     } catch {
-      setFailure("Could not decrypt this file: the link may be incomplete, or the stored data does not verify. Nothing was delivered.");
+      setFailure({key:"decryptError"});
     } finally {
       setDownloading(false);
     }
@@ -248,31 +251,21 @@ export function DownloadPage() {
   }
 
   if (state.status === "error") {
-    const { reason, error } = state;
+    const { reason } = state;
     return (
       <>
         <Header />
         <main className="container-sm dl pb-safe">
           <div className="card state rise">
             <FileIcon kind="file" size="lg" />
-            <h1>
-              {reason === "exhausted"
-                ? "This file has been used up"
-                : reason === "expired"
-                  ? "This link has expired"
-                  : "File not available"}
-            </h1>
-            <p>
-              {reason
-                ? "Files delete themselves once they expire or run out of downloads. Ask whoever sent it to upload it again."
-                : error}
-            </p>
+            <h1>{t(reason === "exhausted" ? "usedUp" : reason === "expired" ? "gone" : "missing")}</h1>
+            <p>{t(reason ? "goneHint" : state.error === "Could not load the file information" ? "offline" : "missingHint")}</p>
             <span className="badge" data-tone="danger">
               <Flame aria-hidden />
-              {reason === "exhausted" ? "Download limit reached" : reason === "expired" ? "Expired" : "Not found"}
+              {t(reason === "exhausted" ? "limit" : reason === "expired" ? "expired" : "notFound")}
             </span>
             <LinkButton href="/" variant="outline">
-              Go to DocDrop
+              {t("home")}
             </LinkButton>
           </div>
         </main>
@@ -283,7 +276,7 @@ export function DownloadPage() {
   const file = state.info;
   const expired = file.expiresAt <= now;
   const realName = decryptedName ?? header?.name ?? keyringName;
-  const shownName = encrypted ? (realName ?? "Encrypted file") : file.originalName;
+  const shownName = encrypted ? (realName ?? t("encryptedFile")) : file.originalName;
   const shownType = encrypted ? (header?.mimeType ?? "") : file.mimeType;
   const shownSize = encrypted ? (header?.size ?? file.size) : file.size;
   const inMemory = encrypted && Boolean(key) && !descargaEnFlujoDisponible();
@@ -302,17 +295,15 @@ export function DownloadPage() {
             {encrypted && (
               <span className="badge" data-tone="ice">
                 <Lock aria-hidden />
-                End-to-end encrypted
+                {t("encryption")}
               </span>
             )}
             <span className="size">{formatBytes(shownSize)}</span>
-            {file.uploadedBy && <span>from {file.uploadedBy}</span>}
+            {file.uploadedBy && <span>{t("from",{name:file.uploadedBy})}</span>}
           </div>
           {encrypted && (
             <p className="dl-fine">
-              {header
-                ? "Encrypted in the sender's browser. This link holds the key; the server never had it."
-                : "Encrypted in the sender's browser — this server cannot read it."}
+              {t("senderNote")}
             </p>
           )}
         </div>
@@ -335,29 +326,29 @@ export function DownloadPage() {
 
         <dl className="meta">
           <div>
-            <dt>Type</dt>
-            <dd className="mono">{shownType || "unknown until decrypted"}</dd>
+            <dt>{t("type")}</dt>
+            <dd className="mono">{shownType || t("unknown")}</dd>
           </div>
           <div>
             <dt>
               <Clock aria-hidden />
-              Uploaded
+              {t("uploaded")}
             </dt>
             <dd>{formatDateTime(file.uploadedAt)}</dd>
           </div>
           <div>
             <dt>
               <Flame aria-hidden />
-              Expires
+              {t("expires")}
             </dt>
-            <dd className={expired ? "danger" : "ok"}>{expired ? "expired" : `in ${formatRemainingLong(file.expiresAt, now)}`}</dd>
+            <dd className={expired ? "danger" : "ok"}>{expired ? t("expired") : formatRemaining(file.expiresAt, now)}</dd>
           </div>
           <div>
             <dt>
               <Download aria-hidden />
-              Downloads
+              {t("downloads")}
             </dt>
-            <dd>{file.maxDownloads > 0 ? `${file.downloadCount} of ${file.maxDownloads} used` : "No limit"}</dd>
+            <dd>{file.maxDownloads > 0 ? `${file.downloadCount} / ${file.maxDownloads}` : t("unlimited")}</dd>
           </div>
         </dl>
 
@@ -365,9 +356,9 @@ export function DownloadPage() {
           <div className="note" data-tone="danger">
             <p className="note-title">
               <Flame aria-hidden />
-              This file has expired
+              {t("gone")}
             </p>
-            <p>It is no longer available. Ask whoever sent it to upload it again.</p>
+            <p>{t("goneHint")}</p>
           </div>
         ) : encrypted && !key ? (
           // The link arrived without its secret half. Say exactly that, and what
@@ -375,35 +366,28 @@ export function DownloadPage() {
           <div className="note" data-tone="warn">
             <p className="note-title">
               <KeyRound aria-hidden />
-              This link is missing its key
+              {t("missingKey")}
             </p>
-            <p>
-              The key is the part after <code>#</code>, and it did not arrive. The server never had it and cannot
-              recover it.
-            </p>
-            <p>
-              Ask whoever sent it to copy the link again <strong>from the browser they uploaded with</strong> — the
-              key only exists there — and to send it whole.
-            </p>
+            <p>{t("keyHint")}</p>
           </div>
         ) : encrypted && badKey ? (
           <div className="note" data-tone="danger">
             <p className="note-title">
               <ShieldAlert aria-hidden />
-              The key in this link does not open this file
+              {t("badKey")}
             </p>
-            <p>The link is probably incomplete or altered. Ask whoever sent it for it again, whole.</p>
+            <p>{t("missingHint")}</p>
           </div>
         ) : ready ? (
           <div>
             <Button variant="primary" size="lg" block onClick={() => save(ready)}>
               {esIOS() || entornoSinFlujo() ? <Share2 /> : <Save />}
-              Save {ready.name}
+              {t("save",{name:ready.name})}
             </Button>
             <p className="dl-fine" style={{ marginTop: 10 }}>
-              Decrypted in this browser.{" "}
+              {t("decrypted")}{" "}
               <a href={ready.url} download={ready.name} style={{ textDecoration: "underline" }}>
-                Or open it directly.
+                {t("open")}
               </a>
             </p>
           </div>
@@ -411,7 +395,7 @@ export function DownloadPage() {
           <div className="dl-actions">
             <Button variant="primary" size="lg" onClick={encrypted ? downloadEncrypted : downloadPlain} disabled={downloading}>
               {downloading ? <Loader className="spin" /> : <Download />}
-              {downloading ? (encrypted ? "Decrypting…" : "Starting…") : "Download"}
+              {t(downloading ? (encrypted ? "decrypting" : "starting") : "download")}
             </Button>
             {/* Forward the link without going back to the dashboard. With
                 encryption the fragment travels in what is shared: without it
@@ -425,7 +409,7 @@ export function DownloadPage() {
           <div className="card dl-progress">
             <div className="dl-progress-row">
               <Lock size={14} aria-hidden style={{ color: "var(--ice-text)" }} />
-              <span>{progress ? "Decrypting straight to disk" : "Fetching and decrypting"}</span>
+              <span>{t(progress ? "stream" : "fetching")}</span>
               {progress && (
                 <span className="num">
                   {formatBytes(progress.done)} / {formatBytes(progress.total)}
@@ -437,33 +421,31 @@ export function DownloadPage() {
               indeterminate={!progress}
               live
               tone="ice"
-              label="Decryption progress"
+              label={t("progress")}
             />
           </div>
         )}
 
         {failure && (
           <div className="note" data-tone="danger" role="alert">
-            <p>{failure}</p>
+            <p>{t(failure.key,{status:failure.status ?? ""})}</p>
           </div>
         )}
 
         {inMemory && !ready && shownSize > MEMORY_WARNING && (
           <p className="dl-fine">
-            This browser decrypts in memory and this file is large; on a phone it may run out. A desktop browser
-            decrypts straight to disk.
+            {t("memory")}
           </p>
         )}
 
         {downloadsLeft !== null && !expired && !ready && (
           <p className="dl-fine">
-            {downloadsLeft} download{downloadsLeft === 1 ? "" : "s"} left before it is deleted. A download counts once
-            it has fully arrived.
+            {t("left",{n:downloadsLeft})}
           </p>
         )}
 
         <p className="dl-back">
-          <a href="/">Share your own files with DocDrop</a>
+          <a href="/">{t("back")}</a>
         </p>
       </main>
     </>

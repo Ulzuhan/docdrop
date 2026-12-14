@@ -1,14 +1,16 @@
-import { Download, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { FileIcon } from "@/components/file-icon";
-import { FileCard } from "@/components/file-card";
+import { useState } from "react";
+import { ArrowDownWideNarrow, Download, Files, Search, X } from "lucide-react";
+import { Button } from "./ui/button";
+import { Skeleton } from "./ui/skeleton";
+import { FileCard, displayName } from "./file-card";
 import type { FileInfo } from "@/lib/api";
-import { plural } from "@/lib/format";
+import { useCopy } from "@/lib/i18n";
 
 interface Props {
   files: FileInfo[];
   loading: boolean;
+  failed: boolean;
+  retry: () => void;
   now: number;
   selected: Set<string>;
   onToggle: (id: string) => void;
@@ -16,71 +18,66 @@ interface Props {
   onDeleted: (id: string) => void;
 }
 
-export function FileList({ files, loading, now, selected, onToggle, onClearSelection, onDeleted }: Props) {
-  const zippable = files.filter((f) => !f.encrypted).length;
+export function FileList({ files, loading, failed, retry, now, selected, onToggle, onClearSelection, onDeleted }: Props) {
+  const t = useCopy();
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState("latest");
+  const result = files.filter(file => !query.trim() || displayName(file).toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a,b) => sort === "largest" ? b.size - a.size : sort === "expiresSoon" ?
+      a.expiresAt - b.expiresAt : b.uploadedAt - a.uploadedAt);
 
-  /**
-   * Downloads the selected files as one archive. It navigates instead of using
-   * fetch, so the browser writes straight to disk rather than buffering in
-   * memory, which would be unworkable with several GB.
-   */
   function downloadZip() {
-    const ids = [...selected].join(",");
-    if (!ids) return;
-    window.location.href = `/api/zip?ids=${ids}`;
+    if (!selected.size) return;
+    window.location.href = "/api/zip?ids=" + [...selected].join(",");
     onClearSelection();
   }
 
   return (
-    <section className="dash-files" aria-label="Active files">
-      <div className="section-head">
-        <h2>Your files</h2>
-        {!loading && <span className="count">{files.length}</span>}
-        <span className="spacer" />
-        {zippable > 1 && selected.size === 0 && (
-          <span className="hint faint">Tick files to download them together as a ZIP</span>
-        )}
+    <section className="dash-files" aria-label={t("recent")}>
+      <div className="file-head">
+        <h2>{t("recent")}</h2>
+        {!loading && <span className="total num">{result.length}</span>}
+        {!!files.length && <div className="file-filters">
+          <label className="find-file">
+            <Search aria-hidden />
+            <input type="search" aria-label={t("search")} placeholder={t("search")} value={query}
+              onChange={e => setQuery(e.target.value)} />
+          </label>
+          <label className="sort-files" title={t("sort")}>
+            <ArrowDownWideNarrow aria-hidden />
+            <select aria-label={t("sort")} value={sort} onChange={e => setSort(e.target.value)}>
+              {(["latest","expiresSoon","largest"] as const).map(key => <option key={key} value={key}>{t(key)}</option>)}
+            </select>
+          </label>
+        </div>}
       </div>
-
-      {loading ? (
-        <ul className="files" aria-busy="true">
-          {[0, 1, 2].map((i) => (
-            <li key={i}>
-              <Skeleton style={{ height: 76, borderRadius: 16 }} />
-            </li>
-          ))}
-        </ul>
-      ) : files.length === 0 ? (
+      {failed && <div role="alert" className="note" data-tone="danger">{t("loadFail")}
+        <Button size="sm" onClick={retry}>{t("retry")}</Button></div>}
+      {loading ? <Skeleton style={{height:148,borderRadius:16}} /> : !files.length && !failed ? (
         <div className="empty">
-          <FileIcon kind="file" size="lg" />
-          <h3>Nothing here yet</h3>
-          <p>Files you upload show up here with the time they have left. When it runs out, they delete themselves.</p>
+          <Files size={30} aria-hidden />
+          <div><h3>{t("none")}</h3><p>{t("noneBody")}</p></div>
         </div>
-      ) : (
-        <ul className="files" data-many={files.length > 1 || undefined}>
-          {files.map((file) => (
-            <FileCard
-              key={file.id}
-              file={file}
-              now={now}
-              selected={selected.has(file.id)}
-              onToggle={onToggle}
-              onDeleted={onDeleted}
-            />
-          ))}
-        </ul>
+      ) : files.length && !result.length ? (
+        <div className="empty">{t("noMatch")}<Button onClick={() => setQuery("")}>{t("reset")}</Button></div>
+      ) : result.length > 0 && (
+        <div className="file-table">
+          <div className="file-columns" aria-hidden="true">
+            <span>{t("file")}</span><span>{t("expiry")}</span><span>{t("downloads")}</span><span>{t("actions")}</span>
+          </div>
+          <ul className="files">
+            {result.map(file => <FileCard key={file.id} file={file} now={now} selected={selected.has(file.id)}
+              onToggle={onToggle} onDeleted={onDeleted} />)}
+          </ul>
+        </div>
       )}
-
       {selected.size > 0 && (
-        <div className="selbar" role="region" aria-label="Selected files">
-          <strong>{plural(selected.size, "file")} selected</strong>
+        <div className="selbar" role="region" aria-label={t("selection")}>
+          <strong>{t("selected",{n:selected.size})}</strong>
           <Button variant="primary" size="sm" onClick={downloadZip}>
-            <Download />
-            Download as ZIP
+            <Download />{t("zip")}
           </Button>
-          <Button variant="ghost" size="icon-sm" aria-label="Clear selection" onClick={onClearSelection}>
-            <X />
-          </Button>
+          <Button variant="ghost" size="icon-sm" aria-label={t("clear")} onClick={onClearSelection}><X /></Button>
         </div>
       )}
     </section>

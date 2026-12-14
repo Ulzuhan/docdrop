@@ -24,6 +24,12 @@ const CODE = new Set([
 export function fileKind(mimeType: string, name: string): FileKind {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   const mime = mimeType.toLowerCase();
+  // Encrypted items expose only a neutral MIME type. Use the name in the local keyring.
+  if (mime === "application/octet-stream" || !mime) {
+    if (/^(png|jpe?g|gif|webp|avif|svg|heic|bmp|tiff?)$/.test(ext)) return "image";
+    if (/^(mp4|mov|webm|avi|mkv|m4v)$/.test(ext)) return "video";
+    if (/^(mp3|m4a|wav|ogg|flac|aac)$/.test(ext)) return "audio";
+  }
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/")) return "video";
   if (mime.startsWith("audio/")) return "audio";

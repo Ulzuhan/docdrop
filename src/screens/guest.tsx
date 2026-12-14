@@ -1,3 +1,4 @@
+import { useCopy } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link2Off, ShieldCheck } from "lucide-react";
 import { Header } from "@/components/header";
@@ -8,7 +9,7 @@ import { EncryptionChoice } from "@/components/upload-options";
 import { UploadQueue } from "@/components/upload-queue";
 import { fetchGuestInfo, type GuestInfo } from "@/lib/api";
 import { usePasteFiles, useWindowDrop } from "@/lib/dropzone";
-import { formatRemainingLong } from "@/lib/format";
+import { formatRemaining } from "@/lib/format";
 import { GUEST_UPLOAD_TTL_HOURS } from "@/lib/guest-shared";
 import { routeParams } from "@/lib/navigation";
 import { useUploadQueue } from "@/lib/upload-queue";
@@ -20,6 +21,7 @@ import { useNow } from "@/lib/use-now";
  * listing, no storage gauge, nothing that says what else lives on the server.
  */
 export function GuestPage() {
+  const t = useCopy();
   const { token } = routeParams();
   const [link, setLink] = useState<GuestInfo | null>(null);
   const [invalid, setInvalid] = useState(false);
@@ -68,24 +70,21 @@ export function GuestPage() {
         ) : !usable ? (
           <div className="card state rise">
             <FileIcon kind="file" size="lg" />
-            <h1>This guest link is no longer valid</h1>
-            <p>It expired or was revoked. Ask whoever sent it to you for a new one.</p>
+            <h1>{t("guestClosed")}</h1>
+            <p>{t("closedNote")}</p>
             <span className="badge" data-tone="danger">
               <Link2Off aria-hidden />
-              Link closed
+              {t("closed")}
             </span>
           </div>
         ) : (
           <>
             <div className="guest-head rise">
-              <h1>{link?.label ? `Hi ${link.label}, drop your files here` : "Drop your files here"}</h1>
-              <p>
-                They go straight to whoever sent you this link.
-                {link && <> The link works for another {formatRemainingLong(link.expiresAt, now)}.</>}
-              </p>
+              <h1>{link?.label ? t("hi",{name:link.label}) : t("send")}</h1>
+              <p>{t("guestNote")} {link && t("guestExpiry",{time:formatRemaining(link.expiresAt,now)})}</p>
             </div>
 
-            <section aria-label="Upload files">
+            <section aria-label={t("upload")}>
               <Dropzone onFiles={enqueue} dragging={dragging} folders={false} compact />
 
               <div className="card guest-opts">
@@ -95,8 +94,7 @@ export function GuestPage() {
               <p className="guest-live">
                 <ShieldCheck size={15} aria-hidden style={{ color: "var(--ok-text)" }} />
                 {items.some((i) => i.state === "uploading")
-                  ? "Uploading — keep this tab open until it finishes."
-                  : "Nothing on this server is visible from here: only what you send."}
+                  ? t("stay") : t("private")}
               </p>
 
               <div className="dash-queue">
