@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.2.0 — 2026-12-14
 
 - Use the common KaiCorp app switcher and appearance controls, with English,
   Spanish, French and German navigation. Keep the current upload in progress
