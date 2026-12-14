@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.2.1 — 2026-12-14
+
+- Pass language and appearance to the other tools from the app switcher.
+  Keep shared download and invitation URLs unchanged.
+
 ## 3.2.0 — 2026-12-14
 
 - Use the common KaiCorp app switcher and appearance controls, with English,
