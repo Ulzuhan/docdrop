@@ -10,6 +10,8 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/components.css";
 import "./styles/screens.css";
+import "./navigation/nav.css";
+import "./navigation/nav.js";
 
 import { App } from "./app";
 

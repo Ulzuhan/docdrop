@@ -1,38 +1,25 @@
-/**
- * The footer: attribution, and links to the rest of the family only when
- * whoever runs the instance asks for them (KAICORP_FOOTER_LINKS, passed by the
- * server as `data-footer-links`). On somebody else's deployment those links are
- * advertising for services that are not theirs.
- */
-const SERVICES = [
-  { name: "TabUp", url: "https://tabup.kaicorplabs.com", slug: "tabup" },
-  { name: "QR-Forge", url: "https://qr.kaicorplabs.com", slug: "qr-forge" },
-  { name: "DocDrop", url: "https://docdrop.kaicorplabs.com", slug: "docdrop" },
-  { name: "SecretDrop", url: "https://secret.kaicorplabs.com", slug: "secretdrop" },
-  { name: "Pixelforge", url: "https://pixel.kaicorplabs.com", slug: "pixelforge" },
-  { name: "LinkUp", url: "https://link.kaicorplabs.com", slug: "linkup" },
-  { name: "TripPanel", url: "https://trippanel.kaicorplabs.com", slug: "trippanel" },
-];
+import {useLocale} from "@/navigation/locale";
 
 export function Footer({ links }: { links: boolean }) {
+  const {lang,labs,account,destinations,text}=useLocale();
   return (
-    <footer className="ftr">
+    <footer lang={lang} className="ftr">
       <div className="container ftr-inner">
-        <a href="https://kaicorplabs.com" className="ftr-by">
+        <a href={labs+"/"} className="ftr-by">
           <img src="/kaicorp-mark.png" alt="" width={18} height={18} />
           <span>
-            Built by <b>KaiCorp Labs</b>
+            {{es:"Hecho por",en:"Built by",fr:"Par",de:"Von"}[lang]} <b>KaiCorp Labs</b>
           </span>
         </a>
         {links && (
-          <nav className="ftr-nav" aria-label="KaiCorp Labs services">
-            {SERVICES.map((service) =>
+          <nav className="ftr-nav" aria-label={text("applications")}>
+            {destinations.map((service) =>
               service.slug === "docdrop" ? (
                 <span key={service.slug} aria-current="page" className="ftr-current">
                   {service.name}
                 </span>
               ) : (
-                <a key={service.slug} href={service.url}>
+                <a key={service.slug} href={service.href}>
                   {service.name}
                 </a>
               )
@@ -40,8 +27,8 @@ export function Footer({ links }: { links: boolean }) {
             <span className="ftr-sep" aria-hidden="true">
               ·
             </span>
-            <a href="https://account.kaicorplabs.com/">Account</a>
-            <a href="https://kaicorplabs.com/privacy/">Privacy</a>
+            <a href={account+"/?lang="+lang}>{text("myAccount")}</a>
+            <a href={labs+"/privacy/"}>{text("privacyLabel")}</a>
           </nav>
         )}
       </div>

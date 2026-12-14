@@ -14,6 +14,7 @@ import {
   UserPlus,
   type LucideIcon,
 } from "lucide-react";
+import { useLocale } from "@/navigation/locale";
 import { Header } from "@/components/header";
 import { Brand } from "@/components/brand";
 import { LinkButton } from "@/components/ui/button";
@@ -39,6 +40,13 @@ export function Landing({
   enrollUrl: string | null;
   sessionUrl?: string | null;
 }) {
+  const {lang,text}=useLocale();
+  const [kicker, title, end, description] = {
+    en:["Self-hosted · end-to-end encrypted","Send the whole file.","Then let it vanish.","The video off your camera, untouched. No recompressing it into mush, no ten-minute upload that dies at 80%, no account needed on the other end. Just a link that burns out when you say so."],
+    es:["Autoalojado · Cifrado de extremo a extremo","Envía el archivo entero.","Tú eliges cuándo desaparece.","Comparte el vídeo original sin comprimirlo. Si se corta la conexión, la subida se reanuda. Quien lo recibe solo necesita el enlace y tú decides cuándo caduca."],
+    fr:["Auto-hébergé · Chiffré de bout en bout","Envoyez le fichier entier.","Choisissez sa durée de vie.","Partagez votre vidéo originale sans la compresser. En cas de coupure, le transfert reprend. Le destinataire n’a besoin que du lien et vous décidez quand il expire."],
+    de:["Selbst gehostet · Ende-zu-Ende verschlüsselt","Sende die ganze Datei.","Du bestimmst, wann sie verschwindet.","Teile das Originalvideo ohne Komprimierung. Bei einer Unterbrechung wird der Upload fortgesetzt. Zum Herunterladen reicht der Link. Du bestimmst, wann er abläuft."],
+  }[lang];
   const sessionState = useLandingSession(sessionUrl, SIGN_IN_URL);
 
   // The provider bounced the sign-in: say so once and clean the address.
@@ -57,18 +65,18 @@ export function Landing({
             {enrollUrl && (
               <LinkButton href={enrollUrl} variant="primary" size="lg">
                 <UserPlus />
-                Request an account
+                {{en:"Request an account",es:"Solicitar cuenta",fr:"Demander un compte",de:"Konto anfragen"}[lang]}
               </LinkButton>
             )}
             <LinkButton href={SIGN_IN_URL} variant={enrollUrl ? "outline" : "primary"} size="lg">
               <LogIn />
-              Sign in
+              {text("loginLabel")}
             </LinkButton>
           </div>
           <div className="land-fine">
-            <span>Got a guest link instead? Open it — it works without an account.</span>
+            <span>{{en:"Got a guest link instead? Open it — it works without an account.",es:"¿Tienes un enlace de invitado? Ábrelo sin crear una cuenta.",fr:"Un lien invité ? Ouvrez-le sans créer de compte.",de:"Gastlink erhalten? Öffne ihn ohne Konto."}[lang]}</span>
             {enrollUrl && (
-              <span>Already have an account elsewhere in this family of services? Use the same button.</span>
+              <span>{{en:"One account for the hosted tools.",es:"Usa tu cuenta de KaiCorp para entrar.",fr:"Utilisez votre compte KaiCorp.",de:"Verwende dein KaiCorp-Konto."}[lang]}</span>
             )}
           </div>
         </>
@@ -91,7 +99,7 @@ export function Landing({
           </div>
           <div className="land-fine">
             <span>Signed in to your KaiCorp Labs account.</span>
-            <span>Got a guest link instead? Open it — it works without an account.</span>
+            <span>{{en:"Got a guest link instead? Open it — it works without an account.",es:"¿Tienes un enlace de invitado? Ábrelo sin crear una cuenta.",fr:"Un lien invité ? Ouvrez-le sans créer de compte.",de:"Gastlink erhalten? Öffne ihn ohne Konto."}[lang]}</span>
           </div>
         </>
       );
@@ -127,7 +135,7 @@ export function Landing({
             Signed in as {sessionState.name}
             {note ? ` · ${note}` : ""}
           </span>
-          <span>Got a guest link instead? Open it — it works without an account.</span>
+          <span>{{en:"Got a guest link instead? Open it — it works without an account.",es:"¿Tienes un enlace de invitado? Ábrelo sin crear una cuenta.",fr:"Un lien invité ? Ouvrez-le sans créer de compte.",de:"Gastlink erhalten? Öffne ihn ohne Konto."}[lang]}</span>
         </div>
       </>
     );
@@ -135,12 +143,7 @@ export function Landing({
 
   return (
     <>
-      <Header>
-        <LinkButton href={SIGN_IN_URL} variant="ghost" size="sm">
-          <LogIn />
-          Sign in
-        </LinkButton>
-      </Header>
+      <Header />
 
       <main className="pb-safe">
         <section className="land-hero">
@@ -150,15 +153,10 @@ export function Landing({
             <span />
           </div>
           <div className="container land-hero-grid">
-            <div className="land-copy rise">
-              <span className="eyebrow">Self-hosted · end-to-end encrypted</span>
-              <h1 className="land-h1">
-                Send the whole file. <span className="ember-text">Then let it vanish.</span>
-              </h1>
-              <p className="land-lede">
-                The video off your camera, untouched. No recompressing it into mush, no ten-minute upload that dies
-                at 80%, no account needed on the other end. Just a link that burns out when you say so.
-              </p>
+            <div className="land-copy rise" lang={lang}>
+              <span className="eyebrow">{kicker}</span>
+              <h1 className="land-h1">{title} <span className="ember-text">{end}</span></h1>
+              <p className="land-lede">{description}</p>
               {renderActions()}
             </div>
 

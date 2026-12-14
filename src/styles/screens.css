@@ -216,6 +216,7 @@
 }
 .land-hero-grid {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 40px;
   align-items: center;
 }
@@ -227,6 +228,8 @@
 }
 .land-copy {
   display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
   gap: 22px;
   justify-items: start;
 }
@@ -272,7 +275,8 @@
 .demo-wrap::before {
   content: "";
   position: absolute;
-  inset: -12%;
+  /* Keep the glow inside the mobile page gutters. */
+  inset: -12% max(-12%, -16px);
   z-index: -1;
   border-radius: 50%;
   background:

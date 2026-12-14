@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Use the common KaiCorp app switcher and appearance controls, with English,
+  Spanish, French and German navigation. Keep the current upload in progress
+  when changing language. Self-hosted installations retain the existing
+  setting for showing links to other KaiCorp tools.
+- Keep the landing preview inside the viewport on small screens.
+
 ## 3.1.7 — 2026-12-08
 
 Dependency updates that Renovate merged after CI passed. No change to

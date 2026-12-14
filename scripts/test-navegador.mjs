@@ -160,6 +160,21 @@ try {
   nota("enlaces en el pie", enlacesPie);
   check("el pie conserva los enlaces entre servicios", enlacesPie > 1, true);
 
+  const barra = pagina.locator("header.kn");
+  for (const idioma of ["es", "fr", "de", "en"]) {
+    await barra.locator(".kn-languages summary").click();
+    await barra.locator('.kn-languages a[lang="' + idioma + '"]').click();
+    check("idioma del selector " + idioma, await barra.getAttribute("lang"), idioma);
+  }
+  await barra.locator(".kn-trigger").click();
+  const aplicaciones = barra.locator("#kc-app-switcher");
+  check("el selector se abre", await aplicaciones.isVisible(), true);
+  check("DocDrop aparece como herramienta actual",
+    await aplicaciones.locator('.kc-switcher-link[aria-current] .kn-label span').first().innerText(), "DocDrop");
+  check("Estado aparece por separado", await aplicaciones.locator(".kn-foot a").last().innerText(), "Status");
+  await pagina.keyboard.press("Escape");
+  check("Escape cierra el selector", await aplicaciones.isVisible(), false);
+
   // El alta, que también llega por variable de entorno.
   check("el botón de alta apunta al proveedor",
     await pagina.locator('a[href^="https://idp.example.invalid/if/flow/alta/"]').count() > 0, true);
