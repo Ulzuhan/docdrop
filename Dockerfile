@@ -17,7 +17,7 @@ COPY public ./public
 COPY src ./src
 RUN npx vite build
 
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build
 WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
