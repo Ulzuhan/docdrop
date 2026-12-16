@@ -51,7 +51,7 @@ export function useLocale(){
   const text=(k:Key)=>catalog.labels[lang][k];
   const destinations=catalog.services.map(s=>({
     ...s,
-    href:s.slug==="docdrop"?"/":pilot?labs+s.project_path:s.url,
+    href:s.slug==="docdrop"?"/":s.app_path?s.url+s.app_path+"?lang="+lang:pilot?labs+s.project_path:s.url,
     description:text((s.slug+".desc") as Key) || s.name,
   }));
   return {lang,text,labs,account,destinations};
