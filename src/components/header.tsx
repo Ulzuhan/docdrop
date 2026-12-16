@@ -50,7 +50,7 @@ export function Header({
   const {lang, text, labs, account, destinations}=useLocale();
   const signedLink=account+(isSignedIn?"/":"/entrar")+"?lang="+lang;
   const entries=switcherVisible ? destinations.filter(d=>d.in_switcher).map(d=>({
-    ...d, href:isSignedIn && d.slug!=="docdrop" && !pilot ? d.url+"/?sso=1" : d.href,
+    ...d, href:isSignedIn && !d.app_path && d.slug!=="docdrop" && !pilot ? d.url+"/?sso=1" : d.href,
   })) : [];
   const languages=Object.entries(catalog.langs).map(([code,name])=>({
     code,name,href:location.pathname==="/"?"/?lang="+code:location.pathname,
@@ -62,7 +62,7 @@ export function Header({
     <>
       <SuiteHeader current="docdrop" name="DocDrop" brandHref="/" sprite="/kc/studio/icons-v1.svg"
         language={lang} languages={languages} onLanguage={choose} text={k=>text(k as Key)}
-        links={{labs:labs+"/",account:signedLink,status:destinations.find(d=>d.slug==="statusdrop")!.href}}
+        links={{labs:labs+"/",account:signedLink,status:destinations.find(d=>d.slug==="statusdrop")!.url+"/?lang="+lang}}
         entries={entries} actions={<>{storage && <Gauge storage={storage} />}{children ?? (!isSignedIn && signin)}</>}/>
       {storage && (
         <div className="container gauge-mobile">

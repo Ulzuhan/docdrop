@@ -176,7 +176,11 @@ try {
   check("el selector se abre", await aplicaciones.isVisible(), true);
   check("DocDrop aparece como herramienta actual",
     await aplicaciones.locator('.kc-switcher-link[aria-current] .kn-label span').first().innerText(), "DocDrop");
-  check("Estado aparece por separado", await aplicaciones.locator(".kn-foot a").last().innerText(), "Status");
+  check("Estado aparece por separado", await aplicaciones.locator(".kn-foot a").last().innerText(), "System status");
+  const panel = new URL(await aplicaciones.locator('a:has([data-product="statusdrop"])').getAttribute("href"));
+  check("StatusDrop abre el panel", panel.pathname, "/app");
+  const estado = new URL(await aplicaciones.locator(".kn-foot a").last().getAttribute("href"));
+  check("Estado siempre público", estado.pathname + (estado.searchParams.has("sso") ? "?sso" : ""), "/");
   await pagina.keyboard.press("Escape");
   check("Escape cierra el selector", await aplicaciones.isVisible(), false);
 
