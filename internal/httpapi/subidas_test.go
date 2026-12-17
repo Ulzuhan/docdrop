@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"testing"
@@ -161,5 +163,42 @@ func TestUnInvitadoNoTocaLaSubidaDeOtro(t *testing.T) {
 	// Y la subida del primero sigue intacta y sin trozos.
 	if partes := len(b.almacen.ListarMeta()); partes != 0 {
 		t.Fatalf("no debería haber ficheros terminados: %d", partes)
+	}
+}
+
+func TestVerifyOnlyCommittedPartByOwner(t *testing.T) {
+	b := nuevoBanco(t)
+	h := map[string]string{"cookie": b.cuenta(t, "owner")}
+	other := map[string]string{"cookie": b.cuenta(t, "other")}
+	data := bytes.Repeat([]byte{0x7a}, 2000)
+	code, result := b.json(t, "POST", "/api/upload/init", h, map[string]any{"filename": "encrypted", "size": len(data), "encrypted": true})
+	if code != 200 {
+		t.Fatal(code)
+	}
+	path := "/api/upload/" + result["uploadId"].(string)
+	for suffix, want := range map[string]int{"?verify=-1": 400, "?verify=1": 400, "?verify=0": 404} {
+		if status, _ := b.json(t, "GET", path+suffix, h, nil); status != want {
+			t.Fatal(status)
+		}
+	}
+	req, err := http.NewRequest("PUT", b.http.URL+path+"/part/0", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Cookie", h["cookie"])
+	res, err := b.http.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	b.asentar(t)
+	if res.StatusCode != 200 {
+		t.Fatal(res.StatusCode)
+	}
+	if status, _ := b.json(t, "GET", path+"?verify=0", other, nil); status != 404 {
+		t.Fatal(status)
+	}
+	if status, body := b.json(t, "GET", path+"?verify=0", h, nil); status != 200 || body["sha256"] != fmt.Sprintf("%x", sha256.Sum256(data)) || len(body) != 1 {
+		t.Fatal(status, body)
 	}
 }

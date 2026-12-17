@@ -1,11 +1,4 @@
-/**
- * Resumable chunked upload client.
- *
- * The upload id is kept in localStorage under a fingerprint of the file (name + size
- * + last modified). If the upload is interrupted — screen locked, wifi switched to
- * mobile data, tab closed — picking the same file again resumes where it left off
- * instead of starting over.
- */
+import { forgetMarker, writeMarker, type Checkpoint } from "./resume";
 
 export interface UploadResult {
   id: string;
@@ -21,46 +14,42 @@ export interface UploadHandle {
 }
 
 interface Progress {
-  /** Bytes confirmed by the server. */
+  /** Live bytes include in-flight requests. Only confirmed bytes survive a pause. */
+  confirmed: number;
   loaded: number;
   total: number;
   /** True when chunks from a previous attempt were reused. */
   resumed: boolean;
 }
 
-const STORAGE_PREFIX = "docdrop:upload:";
-
-function fingerprint(file: File): string {
-  return `${STORAGE_PREFIX}${file.name}:${file.size}:${file.lastModified}`;
+function check(signal: AbortSignal) {
+  if (signal.aborted) throw new Error("ABORTED");
 }
 
-function rememberUpload(file: File, uploadId: string) {
-  try {
-    localStorage.setItem(fingerprint(file), uploadId);
-  } catch {
-    // Private mode or full storage: resuming is lost, nothing else.
-  }
+function delay(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    check(signal);
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    function abort() {
+      clearTimeout(timer);
+      reject(new Error("ABORTED"));
+    }
+    signal.addEventListener("abort", abort, { once: true });
+  });
 }
 
-function recallUpload(file: File): string | null {
-  try {
-    return localStorage.getItem(fingerprint(file));
-  } catch {
-    return null;
-  }
-}
-
-function forgetUpload(file: File) {
-  try {
-    localStorage.removeItem(fingerprint(file));
-  } catch {
-    /* ignored */
+class RequestFailure extends Error {
+  constructor(public status: number, message: string) {
+    super(status === 401 ? "UNAUTHORIZED" : status === 429 ? "Rate limit" : message);
   }
 }
 
 async function jsonOrThrow(res: Response, fallback: string): Promise<never | Record<string, unknown>> {
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as { error?: string }).error || fallback);
+  if (!res.ok) throw new RequestFailure(res.status, (data as { error?: string }).error || fallback);
   return data as Record<string, unknown>;
 }
 
@@ -71,10 +60,10 @@ async function jsonOrThrow(res: Response, fallback: string): Promise<never | Rec
  * contexts (HTTPS or localhost), so over plain HTTP on a local IP it is unavailable.
  * The upload still works in that case, just without this check.
  */
-async function sha256Hex(blob: Blob): Promise<string | null> {
+async function sha256Hex(blob: Blob | Uint8Array<ArrayBuffer>): Promise<string | null> {
   try {
     if (!globalThis.crypto?.subtle) return null;
-    const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+    const digest = await crypto.subtle.digest("SHA-256", blob instanceof Blob ? await blob.arrayBuffer() : blob);
     return Array.from(new Uint8Array(digest))
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("");
@@ -94,7 +83,10 @@ function putPart(
   headers?: Record<string, string>
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    check(signal);
     const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    xhr.onloadend = () => signal.removeEventListener("abort", abort);
     let lastLoaded = 0;
 
     xhr.upload.addEventListener("progress", (e) => {
@@ -117,7 +109,7 @@ function putPart(
         }
         // Progress from this attempt does not count: subtract what was added.
         onBytes(-lastLoaded);
-        reject(new Error(message));
+        reject(new RequestFailure(xhr.status, message));
       }
     };
     xhr.onerror = () => {
@@ -126,7 +118,7 @@ function putPart(
     };
     xhr.onabort = () => reject(new Error("ABORTED"));
 
-    signal.addEventListener("abort", () => xhr.abort(), { once: true });
+    signal.addEventListener("abort", abort, { once: true });
 
     xhr.open("PUT", `/api/upload/${uploadId}/part/${index}`);
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
@@ -139,6 +131,9 @@ function putPart(
 }
 
 export interface UploadOptions {
+  marker: string;
+  checkpoint?: Checkpoint;
+  fragment?: string;
   ttlHours: number;
   maxDownloads?: number;
   onProgress?: (progress: Progress) => void;
@@ -166,37 +161,59 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
   const concurrency = options.concurrency ?? 2;
   const retries = options.retries ?? 3;
 
+  const { signal } = controller;
+  const { marker, fuente, headers } = options;
+  const total = fuente?.size ?? file.size;
   const promise = (async (): Promise<UploadResult> => {
-    let uploadId = recallUpload(file);
+    let checkpoint = options.checkpoint;
     let chunkSize = 0;
     let totalParts = 0;
     let received: number[] = [];
 
-    // ── Resume if there is a previous upload of the same file ───────
-    if (uploadId) {
-      const res = await fetch(`/api/upload/${uploadId}`, { headers: options.headers });
+    if (checkpoint) {
+      const id = checkpoint.id;
+      const res = await fetch(`/api/upload/${id}`, { headers, signal, cache: "no-store" });
       if (res.ok) {
         const state = await res.json();
+        if (state.uploadId !== id || state.size !== total || state.encrypted !== Boolean(fuente)) {
+          throw new Error("FILE_MISMATCH");
+        }
+        if (Number.isFinite(state.sessionExpiresAt)) checkpoint.created = state.sessionExpiresAt - 86400000;
         chunkSize = state.chunkSize;
         totalParts = state.totalParts;
         received = state.received ?? [];
+      } else if (res.status === 404 || res.status === 410) {
+        // A completed transfer has the same ID. A lost POST response must
+        // never cause a second copy or spend a download to check the first.
+        // Old keys are unscoped. A 404 may mean the user switched accounts.
+        if (checkpoint.legacy) throw new Error("START_FRESH");
+        const finished = await completed(id);
+        if (finished) return finished;
+        forgetMarker(marker, id);
+        throw new Error("START_FRESH");
       } else {
-        // Expired or removed on the server: start over.
-        forgetUpload(file);
-        uploadId = null;
+        // Auth, throttling and gateway failures say nothing about the parts.
+        throw new RequestFailure(res.status, "Could not fetch upload status");
       }
     }
 
-    // ── Or open a new one ───────────────────────────────────────────
-    const fuente = options.fuente;
-    const tamanoReal = fuente ? fuente.size : file.size;
-    if (!uploadId) {
+    async function completed(id: string): Promise<UploadResult | null> {
+      const res = await fetch(`/api/info/${id}`, { signal, cache: "no-store" });
+      if (res.status === 404 || res.status === 410) return null;
+      const info = await jsonOrThrow(res, "Could not fetch file status");
+      if (info.id !== id || info.size !== total || Boolean(info.encrypted) !== Boolean(fuente) ||
+          typeof info.expiresAt !== "number") throw new Error("Incompatible file");
+      return { id, size: total, originalName: file.name, expiresAt: info.expiresAt, downloadUrl: "/d/" + id };
+    }
+
+    if (!checkpoint) {
+      check(signal);
       const res = await fetch("/api/upload/init", {
-        method: "POST",
+        method: "POST", signal,
         headers: { "Content-Type": "application/json", ...options.headers },
         body: JSON.stringify({
           filename: fuente ? options.neutro?.filename ?? "encrypted" : file.name,
-          size: tamanoReal,
+          size: total,
           mimeType: fuente
             ? options.neutro?.mimeType ?? "application/octet-stream"
             : file.type || "application/octet-stream",
@@ -207,72 +224,114 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
       });
       if (res.status === 401) throw new Error("UNAUTHORIZED");
       const data = await jsonOrThrow(res, "Could not start the upload");
-      uploadId = data.uploadId as string;
+      checkpoint = { id: data.uploadId as string, fragment: options.fragment, created: Date.now(), confirmed: 0 };
       chunkSize = data.chunkSize as number;
       totalParts = data.totalParts as number;
-      received = [];
-      rememberUpload(file, uploadId);
+      writeMarker(marker, checkpoint);
     }
-
-    const done = new Set<number>(received);
-    const pending = Array.from({ length: totalParts }, (_, i) => i).filter((i) => !done.has(i));
-
-    // What the server already confirmed counts as progress from the start.
-    let loaded = done.size > 0 ? Math.min(tamanoReal, done.size * chunkSize) : 0;
-    const report = (delta: number) => {
-      loaded = Math.max(0, Math.min(tamanoReal, loaded + delta));
-      options.onProgress?.({ loaded, total: tamanoReal, resumed: received.length > 0 });
-    };
+    const saved = checkpoint;
+    const uploadId = saved.id;
+    if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0 || totalParts !== Math.ceil(total / chunkSize)) {
+      throw new Error("Invalid upload geometry");
+    }
+    const done = new Set(received.filter(i => Number.isInteger(i) && i >= 0 && i < totalParts));
+    const pending = Array.from({ length: totalParts }, (_, i) => i).filter(i => !done.has(i));
+    const bytes = (i: number) => Math.min(chunkSize, total - i * chunkSize);
+    let confirmed = [...done].reduce((sum, i) => sum + bytes(i), 0);
+    let inFlight = 0;
+    function report(delta: number) {
+      inFlight += delta;
+      options.onProgress?.({
+        loaded: Math.min(total, confirmed + inFlight), confirmed, total, resumed: done.size > 0
+      });
+    }
     report(0);
-
-    // ── Send the missing chunks ─────────────────────────────────────
+    // Filename, size and modification time are only hints. Verify every
+    // committed range before allowing any more bytes into this session.
+    for (const index of done) {
+      check(signal);
+      const start = index * chunkSize;
+      const end = start + bytes(index);
+      const data = fuente ? await fuente.rango(start, end) as Uint8Array<ArrayBuffer> : file.slice(start, end);
+      const expected = await sha256Hex(data);
+      check(signal);
+      const response = await fetch(`/api/upload/${uploadId}?verify=${index}`, { headers, signal, cache: "no-store" });
+      const verified = await jsonOrThrow(response, "Could not fetch upload status");
+      if (!expected || !verified.sha256 || expected !== verified.sha256) throw new Error("FILE_MISMATCH");
+    }
+    saved.confirmed = confirmed;
+    if (saved.legacy) {
+      delete saved.legacy;
+      writeMarker(marker, saved);
+    }
     let cursor = 0;
     async function worker() {
       while (cursor < pending.length) {
-        if (controller.signal.aborted) throw new Error("ABORTED");
-
+        check(signal);
         const index = pending[cursor++];
         const start = index * chunkSize;
-        const fin = Math.min(start + chunkSize, tamanoReal);
-        // Con fuente, los bytes se materializan al pedirlos: es lo que permite
-        // cifrar un fichero de gigas sin tenerlo cifrado entero en ningún sitio.
-        const blob = fuente
-          ? new Blob([(await fuente.rango(start, fin)) as unknown as ArrayBuffer])
-          : file.slice(start, fin);
-        const checksum = await sha256Hex(blob);
-
+        const end = start + bytes(index);
+        const data = fuente
+          ? await fuente.rango(start, end) as Uint8Array<ArrayBuffer>
+          : file.slice(start, end);
+        check(signal);
+        const checksum = await sha256Hex(data);
+        check(signal);
+        const blob = data instanceof Blob ? data : new Blob([data]);
         let attempt = 0;
+        let sent = 0;
         for (;;) {
+          check(signal);
           try {
-            await putPart(uploadId!, index, blob, controller.signal, report, checksum, options.headers);
+            await putPart(uploadId, index, blob, signal, delta => {
+              sent += delta;
+              report(delta);
+            }, checksum, headers);
+            confirmed += blob.size;
+            saved.confirmed = confirmed;
+            writeMarker(marker, saved);
+            report(-sent);
             break;
           } catch (error) {
-            const message = error instanceof Error ? error.message : "";
-            if (message === "ABORTED" || message === "UNAUTHORIZED") throw error;
-            if (++attempt > retries) throw error;
-            // Backoff: if the network is down, retrying immediately does not help.
-            await new Promise((r) => setTimeout(r, 1000 * attempt));
+            check(signal);
+            if (error instanceof RequestFailure && error.status < 500 && ![408, 422].includes(error.status)) throw error;
+            if (error instanceof Error && error.message === "UNAUTHORIZED") throw error;
+            if (navigator.onLine === false || ++attempt > retries) throw error;
+            await delay(1000 * attempt, signal);
           }
         }
       }
     }
 
-    await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, pending.length)) }, worker));
-
-    // ── Finish ──────────────────────────────────────────────────────
-    const res = await fetch(`/api/upload/${uploadId}/complete`, {
-      method: "POST",
-      headers: options.headers,
-    });
-    if (res.status === 401) throw new Error("UNAUTHORIZED");
-    const result = (await jsonOrThrow(res, "Could not complete the upload")) as unknown as UploadResult;
-
-    forgetUpload(file);
-    return result;
+    try {
+      await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, worker));
+    } catch (error) {
+      // If one worker fails, stop its sibling before releasing this queue slot.
+      controller.abort();
+      throw error;
+    }
+    check(signal);
+    try {
+      const res = await fetch(`/api/upload/${uploadId}/complete`, { method: "POST", headers, signal });
+      const result = await jsonOrThrow(res, "Could not complete the upload");
+      if (result.id !== uploadId || result.size !== total || typeof result.downloadUrl !== "string") {
+        throw new Error("Missing upload confirmation");
+      }
+      return result as unknown as UploadResult;
+    } catch (error) {
+      check(signal);
+      if (error instanceof RequestFailure && error.status < 500) throw error;
+      const finished = await completed(uploadId);
+      if (finished) return finished;
+      throw error;
+    }
   })();
 
   return {
-    promise,
+    promise: promise.catch((error: unknown) => {
+      if (error instanceof Error && error.name === "AbortError") throw new Error("ABORTED");
+      throw error;
+    }),
     abort: () => controller.abort(),
   };
 }

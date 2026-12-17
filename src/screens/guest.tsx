@@ -33,7 +33,8 @@ export function GuestPage() {
   // Mid-upload expiry or revocation: the guest gets told, not bounced to a
   // sign-in they have no account for.
   const onUnauthorized = useCallback(() => setInvalid(true), []);
-  const { items, enqueue, cancel, retry, remove, clearFinished } = useUploadQueue({
+  const { recoverable, items, enqueue, cancel, retry, remove, clearFinished } = useUploadQueue({
+    account: "guest:" + token,
     ttlHours: GUEST_UPLOAD_TTL_HOURS,
     maxDownloads: 0,
     encrypt,
@@ -85,7 +86,7 @@ export function GuestPage() {
             </div>
 
             <section aria-label={t("upload")}>
-              <Dropzone onFiles={enqueue} dragging={dragging} folders={false} compact />
+              <Dropzone recoverable={recoverable && !items.length} onFiles={enqueue} dragging={dragging} folders={false} compact />
 
               <div className="card guest-opts">
                 <EncryptionChoice value={encrypt} onChange={setEncrypt} />

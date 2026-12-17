@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { FileIcon } from "@/components/file-icon";
 import { QrButton, ShareButton } from "@/components/link-actions";
 import { fetchFileInfo, type PublicFileInfo } from "@/lib/api";
-import { type CabeceraE2EE, claveDesdeFragmento, descifrarCabecera, descifrarFichero, leerPrefijo } from "@/lib/e2ee";
+import { type CabeceraE2EE, claveDesdeFragmento, descifrarCabecera, abrirFlujo, leerPrefijo } from "@/lib/e2ee";
 import {
   FalloFlujo,
   descargaEnFlujoDisponible,
@@ -18,6 +18,7 @@ import {
   entradaLlavero,
   esIOS,
 } from "@/lib/e2ee-client";
+import { resilientBody } from "@/lib/download-stream";
 import { fileKind } from "@/lib/file-kind";
 import { formatBytes, formatDateTime, formatRemaining } from "@/lib/format";
 import { routeParams } from "@/lib/navigation";
@@ -196,23 +197,28 @@ export function DownloadPage() {
           }
           // No bytes out: trying in memory is safe. Continue below.
         } else {
-          setFailure({key:"downloadStopped"});
+          setFailure({key: error instanceof TypeError ? "downloadNetwork" : "downloadStopped"});
           setDownloading(false);
           return;
         }
       }
     }
 
+    let received = false;
     try {
       const res = await fetch(`/api/download/${id}`);
       if (!res.ok) {
         await explain(res.status);
         return;
       }
-      const bundle = new Uint8Array(await res.arrayBuffer());
-      const opened = await descifrarFichero(key, bundle);
+      const bundle = resilientBody(res, `/api/download/${id}`);
+      received = true;
+      const opened = await abrirFlujo(key, bundle);
       if (!opened) throw new Error("format");
-      const blob = new Blob([opened.datos as unknown as ArrayBuffer], { type: opened.cabecera.mimeType });
+      // Stream into the browser's blob store, without two whole-file arrays.
+      const blob = await new Response(opened.datos, {
+        headers: { "Content-Type": opened.cabecera.mimeType }
+      }).blob();
       const d: Decrypted = {
         blob,
         url: URL.createObjectURL(blob),
@@ -224,8 +230,8 @@ export function DownloadPage() {
       // Where a blob download just works, let it go; where it does not (iOS,
       // embedded browsers), the save button does the rest.
       if (!esIOS() && !entornoSinFlujo()) save(d);
-    } catch {
-      setFailure({key:"decryptError"});
+    } catch (error) {
+      setFailure({key: received && !(error instanceof TypeError) ? "decryptError" : "downloadNetwork"});
     } finally {
       setDownloading(false);
     }

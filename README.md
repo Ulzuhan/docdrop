@@ -165,10 +165,22 @@ were kept intact through the backend cleanup. The server never receives the key.
 
 ## Large files and transfer correctness
 
-The default limits are **10 GiB per file** and **20 GiB total**. Files and whole
-folders are queued two at a time; uploads use 32 MiB chunks, checksums and resume
-markers. Picking the same file after an interruption resumes its missing chunks.
-Half-finished uploads expire after 24 hours.
+The default limits are **10 GiB per file** and **20 GiB total**. The browser
+sends one file at a time on coarse pointers and two on desktop. Each can send
+two 32 MiB parts in parallel. Pause a file and resume it from the queue.
+After closing the tab, use the same browser profile, account or guest link,
+original file and link settings within 24 hours. Keep local site data intact.
+
+The browser checks saved ranges against the owner's session before sending
+missing parts. Old v3.3.2 uploads retain their server-side settings. The
+server only hashes the bytes it already stores, which are ciphertext for
+encrypted uploads. A temporary status error leaves the checkpoint intact.
+If the final response is lost the client checks for an existing file.
+
+During an encrypted download the browser can make up to three range retries
+if the connection breaks. It checks the offset and total before continuing
+the authenticated stream. Closing the tab or exhausting retries can require
+starting a download again.
 
 Transfers stream instead of buffering whole files. Each chunk writes directly to
 its final offset; duplicate writes of the same index are serialized, and completion,

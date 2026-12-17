@@ -308,19 +308,64 @@ func (s *Server) estadoTroceada(w http.ResponseWriter, r *http.Request) {
 	if sesion == nil {
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	if r.URL.Query().Has("verify") {
+		s.verificarParte(w, r, sesion)
+		return
+	}
 	recibidas := s.subidas.PartesRecibidas(sesion.ID)
 	if recibidas == nil {
 		recibidas = []int{}
 	}
 	escribirJSON(w, http.StatusOK, map[string]any{
-		"uploadId":     sesion.ID,
-		"originalName": sesion.OriginalName,
-		"size":         sesion.Size,
-		"chunkSize":    sesion.ChunkSize,
-		"totalParts":   sesion.TotalParts,
-		"received":     recibidas,
-		"complete":     len(recibidas) == sesion.TotalParts,
+		"uploadId":         sesion.ID,
+		"originalName":     sesion.OriginalName,
+		"size":             sesion.Size,
+		"chunkSize":        sesion.ChunkSize,
+		"totalParts":       sesion.TotalParts,
+		"received":         recibidas,
+		"complete":         len(recibidas) == sesion.TotalParts,
+		"encrypted":        sesion.Encrypted,
+		"sessionExpiresAt": sesion.SessionExpiresAt,
 	})
+}
+
+// Only the authenticated owner can compare a committed part on resume. For
+// encrypted uploads this hashes ciphertext. No plaintext identifier is sent.
+func (s *Server) verificarParte(w http.ResponseWriter, r *http.Request, sesion *uploads.Sesion) {
+	i, err := strconv.Atoi(r.URL.Query().Get("verify"))
+	if err != nil || i < 0 || i >= sesion.TotalParts {
+		errorJSON(w, http.StatusBadRequest, "Invalid part index")
+		return
+	}
+	if res := s.limites.Permitir("upload-verify:"+IPCliente(r), 5000, time.Hour); !res.Permitido {
+		demasiadas(w, res)
+		return
+	}
+	defer s.subidas.Parte(sesion.ID, i)()
+	if s.subidas.Leer(sesion.ID) == nil || !s.subidas.ParteRecibida(sesion.ID, i) {
+		errorJSON(w, http.StatusNotFound, "Part not found")
+		return
+	}
+	path, err := s.almacen.RutaBlob(sesion.ID)
+	if err != nil {
+		errorJSON(w, http.StatusNotFound, "File not found")
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		errorJSON(w, http.StatusInternalServerError, "Cannot read part")
+		return
+	}
+	defer f.Close()
+	start, end := uploads.RangoParte(sesion, i)
+	h := sha256.New()
+	n, err := copiar(r.Context(), h, io.NewSectionReader(f, start, end-start), end-start)
+	if err != nil || n != end-start {
+		errorJSON(w, http.StatusInternalServerError, "Could not verify part")
+		return
+	}
+	escribirJSON(w, http.StatusOK, map[string]any{"sha256": hex.EncodeToString(h.Sum(nil))})
 }
 
 // DELETE /api/upload/{uploadId} — cancela y borra lo subido hasta ahora.
