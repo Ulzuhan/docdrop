@@ -165,6 +165,7 @@ func (s *Server) descargar(w http.ResponseWriter, r *http.Request) {
 			strconv.FormatInt(parcial.fin, 10)+"/"+strconv.FormatInt(tamano, 10))
 		estado = http.StatusPartialContent
 	}
+	defer s.drenaje.Actividad()
 	w.WriteHeader(estado)
 
 	enviados, cerr := copiar(r.Context(), w, io.LimitReader(f, longitud), longitud)

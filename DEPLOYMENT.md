@@ -39,11 +39,22 @@ Evita logs de URL completos y no añadas analítica de terceros: la llave nunca 
 
 Las sesiones firmadas duran 12 horas por defecto (máximo 24). Con `DOCDROP_OIDC_REQUIRED_GROUP`, el alta de sesión por OIDC exige además que el access token firmado con ES256 contenga ese grupo (verificado contra las JWKS del proveedor). El proveedor puede cerrarlas antes con su aviso de cierre de sesión (back-channel), que anota a esa persona en `revocaciones.json` y hace que sus cookies dejen de valer en la siguiente petición; sin aviso, el tope es la caducidad de la cookie. Borrar la cuenta en el proveedor no basta por sí solo, pero borrar su ficha del almacén sí: la sesión busca al usuario en disco en cada petición. Rota `DOCDROP_SESSION_SECRET` para invalidar todas a la vez. Guarda los secretos OIDC fuera de la imagen y restringe la lectura del fichero `.env`.
 
-## Parada, y qué pasa con una transferencia en curso
+## Actualizaciones con transferencias en curso
+
+Desde la versión 3.6.1 la imagen incluye un control local. `DOCDROP_DRAIN_DIR` señala un directorio nuevo y privado dentro de un sistema de archivos temporal escribible (por defecto `/tmp/docdrop-drain`). El compose ya proporciona ese espacio. Si lanzas el binario directamente, define la misma variable para el servidor y el cliente. Con la variable vacía se desactiva el control. El socket no necesita puerto, no se publica por HTTP y no escribe en el volumen de datos.
+
+1. Ejecuta `docker exec docdrop docdrop drain inspect`. Si `ocupado` es verdadero, deja la instancia atendiendo y aplaza el relevo. La consulta devuelve sólo el identificador del proceso y tres indicadores. No inicia un cierre.
+2. Prepara el reemplazo sin arrancarlo y genera un turno fresco con `openssl rand -hex 16`. Ejecuta `docker exec docdrop docdrop drain begin "$turno"` y conserva la `instancia` de la respuesta. Mientras quede trabajo, el proceso sigue aceptando peticiones, incluidos los trozos siguientes.
+3. Repite `docker exec docdrop docdrop drain status "$turno"` cada tres segundos. Para la instancia sólo si responde con la misma `instancia`, `listo` y `cerrado` verdaderos y `ocupado` falso. Tras dejar un margen corto al proxy, vuelve a comprobarlo justo antes de parar. Si una consulta falla, cambia el proceso o se agota el plazo, cancela el relevo y ejecuta `docker exec docdrop docdrop drain resume "$turno"`. Si desaparece el controlador, el cierre caduca a los 90 segundos de la última confirmación. Una consulta `inspect` no prolonga el cierre.
+4. Detén el proceso anterior y arranca el nuevo sobre el mismo almacén con un solo escritor. En una vuelta a 3.6.0 o anterior, deja las siguientes promociones en pausa hasta volver a disponer de un proceso con este control.
+
+Se esperan las subidas, verificaciones de trozos, descargas por rango o completas, vistas previas y ZIP, con 15 segundos de margen para reintentos al terminar de transferir bytes. También se espera entre trozos mientras exista `session.json`, hasta completar, cancelar o retirar la sesión en el barrido horario tras sus 24 horas de vida. No hay que borrar estos marcadores para actualizar. Una vez cerrado, los intentos nuevos reciben 503 y `Retry-After` antes de reservar una descarga o escribir datos. La portada, la información de los enlaces y `/healthz` siguen disponibles en ese intervalo.
+
+## Parada directa y recuperación
 
 Al recibir la señal de parada el servicio **cierra la admisión**, deja un margen corto a lo que esté a punto de terminar y después **corta** las transferencias en curso de forma controlada. No las espera, y no puede: una subida de varios gigas dura horas y ninguna ventana de parada razonable la cubre.
 
-Cortar no pierde nada. Una subida troceada continúa por los trozos que falten y una descarga continúa por rango. Lo que sí está garantizado es que una transferencia cortada deja el almacén como si no hubiera existido: la descarga **no cuenta**, suelta su plaza contra el límite, el trozo a medias **no queda marcado** como recibido, y la reserva de espacio se libera. Hay regresiones deterministas para los cuatro casos.
+Una subida troceada puede continuar por los trozos que falten y una descarga puede continuar por rango. Una subida directa interrumpida debe repetirse. Lo que sí está garantizado es que una transferencia cortada deja el almacén como si no hubiera existido: la descarga **no cuenta**, suelta su plaza contra el límite, el trozo a medias **no queda marcado** como recibido, y la reserva de espacio se libera. Hay regresiones deterministas para los cuatro casos.
 
 El presupuesto total es de 8 segundos (`DOCDROP_SHUTDOWN_MS`) y cabe dentro de los 10 que concede Docker por defecto. Si se alarga `stop_grace_period`, hay que alargar también esa variable; al revés, acortar el margen del contenedor sin acortar el presupuesto deja al servicio sin tiempo de soltar lo que tiene puesto.
 

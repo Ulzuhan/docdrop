@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Ulzuhan/docdrop/internal/auth"
+	"github.com/Ulzuhan/docdrop/internal/drain"
 	"github.com/Ulzuhan/docdrop/internal/httpapi"
 	"github.com/Ulzuhan/docdrop/internal/store"
 	"github.com/Ulzuhan/docdrop/internal/uploads"
@@ -29,6 +31,13 @@ func main() {
 	log.SetFlags(0)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "drain":
+			estado, err := drain.Consultar(os.Getenv("DOCDROP_DRAIN_DIR"), os.Args[2:])
+			if err != nil || json.NewEncoder(os.Stdout).Encode(estado) != nil {
+				fmt.Fprintln(os.Stderr, "No se pudo confirmar el estado del drenaje")
+				os.Exit(1)
+			}
+			return
 		case "sonda":
 			if err := sonda(); err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -42,7 +51,7 @@ func main() {
 			}
 			return
 		default:
-			fmt.Fprintf(os.Stderr, "uso: docdrop [sonda|verificar]\n")
+			fmt.Fprintf(os.Stderr, "uso: docdrop [sonda|verificar|drain inspect|drain begin/status/resume <turno>]\n")
 			os.Exit(2)
 		}
 	}
@@ -171,6 +180,15 @@ func servir() error {
 	almacen, api, err := piezas()
 	if err != nil {
 		return err
+	}
+
+	if dir := os.Getenv("DOCDROP_DRAIN_DIR"); dir != "" {
+		cerrar, err := drain.Escuchar(dir, api.Drenaje())
+		if err != nil {
+			_ = almacen.Close()
+			return fmt.Errorf("control de drenaje: %w", err)
+		}
+		defer cerrar()
 	}
 
 	// El plazo por petición. Node aborta cualquier petición que dure más de
