@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.5.0 — 2026-12-17
+
+- Preview shared images, video, audio, PDFs, plain text and ZIP listings.
+  Browse file details, generate QR codes locally and get help with expired
+  or incomplete links in English, Spanish, French and German.
+- Keep encrypted previews in the browser after verified decryption. Wait for
+  the downloaded copy before showing text with a download limit. Saving a
+  retained copy in the same tab uses no additional download.
+- Pause and resume downloads managed by DocDrop in the open tab. Retry
+  interrupted streams at verified byte ranges and keep the existing upload
+  checkpoints, stored files, expiry rules and download counters.
+
 ## 3.4.0 — 2026-12-17
 
 - Resume interrupted uploads, including those started with v3.3.2. Verify
