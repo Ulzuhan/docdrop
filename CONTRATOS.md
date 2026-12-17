@@ -307,11 +307,8 @@ contestaba antes a quien copió mal un enlace.
 | Almacén, cuota, lápidas, concurrencia | `go test ./internal/store` |
 | Subidas troceadas y barrido | `go test ./internal/uploads` |
 | Parada con transferencias en vuelo | `go test ./cmd/docdrop` |
-| Recorrido de navegador, integridad del fichero descifrado **por el camino en flujo** | `scripts/test-navegador.sh` (39 comprobaciones), contra el binario y contra la imagen |
-
-El recorrido pasa entero contra el binario y contra la imagen. **Contra el
-artefacto de Node falla una comprobación**: la subida por el enlace de invitado
-desde un navegador con sesión, que es el defecto 10 de arriba. No es una
-regresión del port —está en 2.3.1— y es la razón de que ese punto se corrija.
+| Biblioteca, favoritos, procedencia, límites, contadores y revocación tras reiniciar | `go test ./internal/store` (`library_test.go`) |
+| Aislamiento de cuentas, acceso de invitados, caducidad y permisos de cada enlace de grupo | `go test ./internal/httpapi` (`library_test.go`) |
+| Recorrido de navegador, invitados, enlaces de grupo, vistas previas y descarga descifrada en flujo | `scripts/test-navegador.sh` (91 comprobaciones), contra el binario y contra la imagen |
 | Node 2.3.1 → Go → el mismo Node | `scripts/test-compatibilidad.sh` (55 comprobaciones) |
 | Uso de memoria acotado | 1 GiB de ida y vuelta contra el binario: RSS 11,6 → 12,9 MB, SHA-256 idéntico, rango de 500 MB exacto |

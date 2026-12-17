@@ -318,12 +318,16 @@ DOCDROP_TEST_LAUNCH=scripts/lanzar-imagen.sh \
   DOCDROP_RED_HOST=1 npm run test:navegador
 ```
 
-CI retains frontend checks, Go race tests, **156 HTTP checks**, back-channel logout,
-**39 browser checks against the binary and final image**, and **55 rollback
-compatibility checks**. Stores and identities are synthetic and isolated; never
-point these suites at production. They are functional tests, not a load campaign.
-The browser journey checks login, owner and guest uploads, actual decryption,
-byte-for-byte downloads, deletion, logout, styles and PWA resources.
+CI includes frontend checks, Go race tests, **156 HTTP checks**, back-channel
+logout, **91 browser checks** and **55 rollback compatibility checks**. Run the
+browser journey against both the binary and the final image using isolated stores
+and synthetic identities. Never point these suites at production.
+
+The browser journey covers sign-in, mobile sharing, the file library, owner and
+guest uploads, previews, decryption, byte-for-byte downloads, revocable group
+links, deletion, sign-out and PWA resources. The store tests reopen the same
+directory to verify that favorites, guest attribution, link limits, download
+counts and group revocations survive restarts.
 
 ## Security and maintenance
 
