@@ -68,6 +68,77 @@ func TestLibrarySnapshotsUnderMutation(t *testing.T) {
 	wg.Wait()
 }
 
+// The in-memory index is disposable. Access and revocation must be identical
+// after reopening the same store, even when no library scan has run yet.
+func TestLibraryAcrossRestarts(t *testing.T) {
+	s := seedLibrary(t, 5)
+	const owner = "user:0"
+	items := s.OwnerLibrary(owner)
+	if len(items) != 2 {
+		t.Fatalf("expected two files, got %d", len(items))
+	}
+	a, b := items[0], items[1]
+	if err := s.Favorite(a.ID, owner, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetOrigin(b.ID, "test-request"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ChangePolicy(a.ID, owner, LinkPolicy{IfExpiresAt: a.ExpiresAt, MaxDownloads: 2}); err != nil {
+		t.Fatal(err)
+	}
+	set, err := s.NewBundle(owner, []string{a.ID, b.ID}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := set.Alias(0)
+	id, _ := s.ResolveLink(alias)
+	claim, err := s.Reclamar(id, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := claim.Hecho(true); err != nil {
+		t.Fatal(err)
+	}
+
+	reopen := func() {
+		t.Helper()
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		s, err = Open(Config{Dir: s.dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	reopen()
+	defer func() {
+		if s != nil {
+			_ = s.Close()
+		}
+	}()
+	if id, deadline := s.ResolveLink(alias); id != a.ID || deadline != set.Expires {
+		t.Fatal("group member changed after restart")
+	}
+	items = s.OwnerLibrary(owner)
+	if len(items) != 2 || items[0].ID != a.ID || !items[0].Favorite || items[0].MaxDownloads != 2 || items[0].DownloadCount != 1 {
+		t.Fatal("favorite or spent download lost")
+	}
+	if items[1].ID != b.ID || items[1].Origin != "received" || items[1].RequestID != RequestID("test-request") {
+		t.Fatal("guest origin lost")
+	}
+	if err := s.RevokeBundle(owner, set.Key); err != nil {
+		t.Fatal(err)
+	}
+	reopen()
+	if id, _ := s.ResolveLink(alias); id != "" || s.PublicBundle(set.Key) != nil || len(s.Bundles(owner)) != 0 {
+		t.Fatal("revoked group accessible after restart")
+	}
+	if m := s.LeerMeta(a.ID); m == nil || m.DownloadCount != 1 || !m.Disponible(s.Ahora()) {
+		t.Fatal("revocation changed the original file")
+	}
+}
+
 // This isolates the cost of enumerating owner metadata. It excludes network,
 // authentication, JSON response formatting and initial filesystem creation.
 func BenchmarkOwnerLibrary(b *testing.B) {
