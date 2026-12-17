@@ -18,7 +18,7 @@ import {
   entradaLlavero,
   esIOS,
 } from "@/lib/e2ee-client";
-import { resilientBody } from "@/lib/download-stream";
+import { resilientBody, verifiedBlob } from "@/lib/download-stream";
 import { fileKind } from "@/lib/file-kind";
 import { formatBytes, formatDateTime, formatRemaining } from "@/lib/format";
 import { routeParams } from "@/lib/navigation";
@@ -215,10 +215,9 @@ export function DownloadPage() {
       received = true;
       const opened = await abrirFlujo(key, bundle);
       if (!opened) throw new Error("format");
-      // Stream into the browser's blob store, without two whole-file arrays.
-      const blob = await new Response(opened.datos, {
-        headers: { "Content-Type": opened.cabecera.mimeType }
-      }).blob();
+      const blob = await verifiedBlob(opened.datos, opened.cabecera.mimeType, done => {
+        setProgress({ done, total: opened.cabecera.size });
+      });
       const d: Decrypted = {
         blob,
         url: URL.createObjectURL(blob),
@@ -233,6 +232,7 @@ export function DownloadPage() {
     } catch (error) {
       setFailure({key: received && !(error instanceof TypeError) ? "decryptError" : "downloadNetwork"});
     } finally {
+      setProgress(null);
       setDownloading(false);
     }
   }

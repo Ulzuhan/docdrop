@@ -61,3 +61,31 @@ export function resilientBody(response: Response, url: string): ReadableStream<U
     },
   });
 }
+
+/** WebKit can crash trying to flatten a multi-GiB Response into one buffer.
+ * Keep a separate Blob per authenticated chunk. Do not expose the result
+ * until the decryptor has also verified the end of the stream. */
+export async function verifiedBlob(
+  stream: ReadableStream<Uint8Array>,
+  type: string,
+  progress: (bytes: number) => void,
+): Promise<Blob> {
+  const reader = stream.getReader();
+  const parts: Blob[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return new Blob(parts, { type });
+      // Web Crypto returns ordinary ArrayBuffers. Preserve the view's bounds.
+      parts.push(new Blob([value as BlobPart]));
+      bytes += value.byteLength;
+      progress(bytes);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}
