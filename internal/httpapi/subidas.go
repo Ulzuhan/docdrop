@@ -121,6 +121,7 @@ func (s *Server) subir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// El corte de verdad se aplica a lo que LLEGA, no a lo declarado.
+	defer s.drenaje.Actividad()
 	escritos, cerr := copiar(r.Context(), f, r.Body, reservado)
 	if err := f.Close(); err != nil && cerr == nil {
 		cerr = err
@@ -456,6 +457,7 @@ func (s *Server) subirTrozo(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, http.StatusNotFound, "Upload session not found")
 		return
 	}
+	defer s.drenaje.Actividad()
 	escritos, cerr := copiar(r.Context(), &escritorEn{f: f, pos: inicio}, origen, esperado)
 	if err := f.Close(); err != nil && cerr == nil {
 		cerr = err
@@ -521,6 +523,7 @@ func (s *Server) completarTroceada(w http.ResponseWriter, r *http.Request) {
 	if sesion == nil {
 		return
 	}
+	defer s.drenaje.Actividad()
 	meta, faltan, err := s.subidas.Completar(sesion)
 	if errorEs(err, uploads.ErrFaltanPartes) {
 		escribirJSON(w, http.StatusConflict, map[string]any{"error": "Missing parts", "missing": faltan})

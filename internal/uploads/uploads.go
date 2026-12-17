@@ -452,6 +452,31 @@ func (g *Gestor) Abortar(id string) error {
 	return g.s.BorrarEntrada(id)
 }
 
+// Pendientes comprueba los marcadores persistentes, incluso entre trozos
+// o al volver de un reinicio. Sólo completar, cancelar o el barrido habitual
+// de sesiones abandonadas los retira. Un error de lectura impide el corte.
+func (g *Gestor) Pendientes() (bool, error) {
+	entradas, err := os.ReadDir(g.s.Dir())
+	if err != nil {
+		return false, err
+	}
+	for _, entrada := range entradas {
+		if !store.IDValido(entrada.Name()) || !entrada.IsDir() {
+			continue
+		}
+		ruta, err := g.rutaSesion(entrada.Name())
+		if err != nil {
+			return false, err
+		}
+		if _, err := os.Lstat(ruta); err == nil {
+			return true, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
 // LimpiarSesiones retira las subidas a medias que nadie va a reanudar.
 //
 // LA DECISIÓN SE TOMA DENTRO DEL CANDADO, y esto es lo que hace que sea seguro.

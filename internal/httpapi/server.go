@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Ulzuhan/docdrop/internal/auth"
+	"github.com/Ulzuhan/docdrop/internal/drain"
 	"github.com/Ulzuhan/docdrop/internal/store"
 	"github.com/Ulzuhan/docdrop/internal/uploads"
 	"github.com/Ulzuhan/docdrop/internal/web"
@@ -40,6 +41,7 @@ type Server struct {
 	disc      *auth.Discovery
 	verif     *auth.Verificador
 	limites   *Limitador
+	drenaje   *drain.Control
 	mux       *http.ServeMux
 	ahora     func() time.Time
 	recursos  web.Recursos
@@ -72,6 +74,7 @@ func Nuevo(p Piezas) *Server {
 		cfg:       p.Cfg,
 		almacen:   p.Almacen,
 		subidas:   p.Subidas,
+		drenaje:   drain.Nuevo(p.Ahora, p.Subidas.Pendientes),
 		cuentas:   p.Cuentas,
 		invitados: p.Invitados,
 		sesiones:  p.Sesiones,
@@ -99,21 +102,39 @@ func Nuevo(p Piezas) *Server {
 	return s
 }
 
+// Drenaje es el control local del proceso. Nunca se registra en el mux.
+func (s *Server) Drenaje() *drain.Control { return s.drenaje }
+
+// La protección se toma antes de tocar el cuerpo, reservar una descarga o
+// escribir. Se devuelve después de cerrar el fichero y su contabilidad.
+func (s *Server) transferencia(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.drenaje.Admitir() {
+			w.Header().Set("Retry-After", "5")
+			w.Header().Set("Cache-Control", "no-store")
+			errorJSON(w, http.StatusServiceUnavailable, "Transfer temporarily unavailable")
+			return
+		}
+		defer s.drenaje.Terminar()
+		h(w, r)
+	}
+}
+
 func (s *Server) rutas() {
 	m := http.NewServeMux()
 
 	// ── API ──────────────────────────────────────────────────────────
-	m.HandleFunc("POST /api/upload", s.subir)
-	m.HandleFunc("POST /api/upload/init", s.iniciarTroceada)
-	m.HandleFunc("GET /api/upload/{uploadId}", s.estadoTroceada)
-	m.HandleFunc("DELETE /api/upload/{uploadId}", s.cancelarTroceada)
-	m.HandleFunc("PUT /api/upload/{uploadId}/part/{index}", s.subirTrozo)
-	m.HandleFunc("POST /api/upload/{uploadId}/complete", s.completarTroceada)
+	m.HandleFunc("POST /api/upload", s.transferencia(s.subir))
+	m.HandleFunc("POST /api/upload/init", s.transferencia(s.iniciarTroceada))
+	m.HandleFunc("GET /api/upload/{uploadId}", s.transferencia(s.estadoTroceada))
+	m.HandleFunc("DELETE /api/upload/{uploadId}", s.transferencia(s.cancelarTroceada))
+	m.HandleFunc("PUT /api/upload/{uploadId}/part/{index}", s.transferencia(s.subirTrozo))
+	m.HandleFunc("POST /api/upload/{uploadId}/complete", s.transferencia(s.completarTroceada))
 
-	m.HandleFunc("GET /api/download/{id}", s.descargar)
+	m.HandleFunc("GET /api/download/{id}", s.transferencia(s.descargar))
 	m.HandleFunc("GET /api/info/{id}", s.info)
-	m.HandleFunc("GET /api/preview/{id}", s.vistaPrevia)
-	m.HandleFunc("GET /api/zip", s.zip)
+	m.HandleFunc("GET /api/preview/{id}", s.transferencia(s.vistaPrevia))
+	m.HandleFunc("GET /api/zip", s.transferencia(s.zip))
 
 	m.HandleFunc("GET /api/files", s.listarFicheros)
 	m.HandleFunc("GET /api/library", s.library)

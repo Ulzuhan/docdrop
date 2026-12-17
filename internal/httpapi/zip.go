@@ -162,6 +162,7 @@ func (s *Server) zip(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Disposition", store.Disposicion(base+"-"+sello+".zip", false))
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")
+	defer s.drenaje.Actividad()
 	w.WriteHeader(http.StatusOK)
 
 	// Sin compresión (método «store»): lo que se comparte aquí es vídeo y fotos,
