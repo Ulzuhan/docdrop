@@ -34,7 +34,8 @@ export function Dashboard({ email, accountUrl }: { email: string; accountUrl: st
   const now = useNow();
 
   const refresh = useCallback(() => setReload((n) => n + 1), []);
-  const { items, enqueue, cancel, retry, remove, clearFinished } = useUploadQueue({
+  const { recoverable, items, enqueue, cancel, retry, remove, clearFinished } = useUploadQueue({
+    account: "user:" + email,
     ttlHours: ttl,
     maxDownloads,
     encrypt,
@@ -133,7 +134,7 @@ export function Dashboard({ email, accountUrl }: { email: string; accountUrl: st
 
         <section aria-label={t("upload")}>
           <div className="dash-grid">
-            <Dropzone onFiles={enqueue} dragging={dragging} />
+            <Dropzone recoverable={recoverable && !items.length} onFiles={enqueue} dragging={dragging} />
             <UploadOptions
               ttl={ttl}
               setTtl={setTtl}

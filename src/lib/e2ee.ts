@@ -281,18 +281,26 @@ export async function abrirFlujo(
   let acabado = false;
 
   async function leerHasta(n: number): Promise<boolean> {
-    while (resto.length < n && !acabado) {
+    // Grow geometrically. Reallocating for every network packet makes each
+    // 4 MiB block quadratic when a proxy returns many small packets.
+    let buffer = resto;
+    let used = resto.length;
+    while (used < n && !acabado) {
       const { value, done } = await lector.read();
       if (done) {
         acabado = true;
         break;
       }
-      const junto = new Uint8Array(resto.length + value.length);
-      junto.set(resto, 0);
-      junto.set(value, resto.length);
-      resto = junto;
+      if (used + value.length > buffer.length) {
+        const grown = new Uint8Array(Math.max(used + value.length, Math.min(n, buffer.length * 2)));
+        grown.set(buffer.subarray(0, used));
+        buffer = grown;
+      }
+      buffer.set(value, used);
+      used += value.length;
     }
-    return resto.length >= n;
+    resto = buffer.subarray(0, used);
+    return used >= n;
   }
 
   // El prefijo: bastan 12 bytes para saber cuánta cabecera pedir.

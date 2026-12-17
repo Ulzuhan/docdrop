@@ -16,13 +16,14 @@
  *
  * EL LLAVERO LOCAL es la decisión 1 de docs/24: las claves viven en ESTE
  * navegador y en ningún otro sitio. Mientras una subida está en vuelo, la clave
- * cuelga de la huella del fichero (nombre+tamaño+fecha, la misma que usa la
+ * cuelga de la huella del fichero y del contexto (la misma que usa la
  * reanudación); al completar, pasa a colgar del id del fichero, que es lo que
  * el panel usa para enseñar el nombre de verdad y montar enlaces completos.
  * En otro dispositivo no hay llavero: filas sin nombre, y borrar sigue
  * funcionando porque borrar no necesita clave.
  */
 
+import { resilientBody } from "./download-stream";
 import {
   type CabeceraE2EE,
   ETIQUETA,
@@ -91,7 +92,7 @@ export async function fuenteCifrada(file: File, claveExistente?: Uint8Array): Pr
 
       // El trozo del prefijo, si el rango lo pilla.
       if (cursor < prefijo.length) {
-        const parte = prefijo.slice(cursor, Math.min(fin, prefijo.length));
+        const parte = prefijo.subarray(cursor, Math.min(fin, prefijo.length));
         salida.set(parte, escrito);
         escrito += parte.length;
         cursor += parte.length;
@@ -104,7 +105,7 @@ export async function fuenteCifrada(file: File, claveExistente?: Uint8Array): Pr
         const indice = Math.floor(enDatos / porTrozo);
         const cifrado = await trozoCifrado(indice);
         const desde = enDatos - indice * porTrozo;
-        const parte = cifrado.slice(desde, Math.min(desde + (fin - cursor), cifrado.length));
+        const parte = cifrado.subarray(desde, Math.min(desde + (fin - cursor), cifrado.length));
         salida.set(parte, escrito);
         escrito += parte.length;
         cursor += parte.length;
@@ -190,7 +191,7 @@ export async function descargarEnFlujo(
 
   const res = await fetch(`/api/download/${id}`);
   if (!res.ok || !res.body) throw new FalloFlujo(`download ${res.status}`, true, res.status);
-  const abierto = await abrirFlujo(clave, res.body);
+  const abierto = await abrirFlujo(clave, resilientBody(res, `/api/download/${id}`));
   if (!abierto) throw new FalloFlujo("formato", true);
   const { cabecera, datos } = abierto;
 
@@ -245,7 +246,7 @@ export async function descargarEnFlujo(
         canal.port1.postMessage({ tipo: "bytes", bytes: value.buffer }, [value.buffer]);
       } catch (error) {
         canal.port1.postMessage({ tipo: "error", motivo: "decrypt failed" });
-        fallar(new FalloFlujo(error instanceof Error ? error.message : "decrypt failed", servido === 0));
+        fallar(error instanceof TypeError ? error : new FalloFlujo("decrypt failed", false));
       }
       return;
     }
@@ -266,7 +267,6 @@ export async function descargarEnFlujo(
 
 // ─── El llavero local ───────────────────────────────────────────────────────
 
-const EN_VUELO = "docdrop:e2ee:pendiente:";
 const POR_ID = "docdrop:e2ee:clave:";
 
 export interface EntradaLlavero {
@@ -276,37 +276,10 @@ export interface EntradaLlavero {
   name: string;
 }
 
-/** La misma huella que usa la reanudación del transporte. */
-export function huella(file: File): string {
-  return `${file.name}:${file.size}:${file.lastModified}`;
-}
-
-export function claveEnVuelo(file: File): Uint8Array | null {
-  try {
-    const guardada = localStorage.getItem(EN_VUELO + huella(file));
-    if (!guardada) return null;
-    const bytes = atob(guardada.replaceAll("-", "+").replaceAll("_", "/"));
-    const clave = new Uint8Array(bytes.length);
-    for (let i = 0; i < bytes.length; i++) clave[i] = bytes.charCodeAt(i);
-    return clave.length === 32 ? clave : null;
-  } catch {
-    return null;
-  }
-}
-
-export function apuntarClaveEnVuelo(file: File, fragmento: string): void {
-  try {
-    localStorage.setItem(EN_VUELO + huella(file), fragmento);
-  } catch {
-    // Modo privado: se pierde la reanudación cifrada, no la subida en curso.
-  }
-}
-
 /** Al completar: la clave pasa de la huella del fichero al id del servidor. */
 export function consolidarClave(file: File, id: string, fragmento: string): void {
   try {
     localStorage.setItem(POR_ID + id, JSON.stringify({ k: fragmento, name: file.name } satisfies EntradaLlavero));
-    localStorage.removeItem(EN_VUELO + huella(file));
   } catch {
     /* ignorado */
   }

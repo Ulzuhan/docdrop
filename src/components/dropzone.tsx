@@ -10,6 +10,7 @@ interface Props {
   onFiles: (files: File[]) => void;
   /** A file drag is over the window: the zone lights up and says what to do. */
   dragging: boolean;
+  recoverable?: boolean;
   folders?: boolean;
   compact?: boolean;
 }
@@ -18,7 +19,7 @@ interface Props {
  * The drop zone. The whole panel opens the picker on click, the two buttons
  * are the explicit way in, and the window around it accepts drops too.
  */
-export function Dropzone({ onFiles, dragging, folders = true, compact = false }: Props) {
+export function Dropzone({ onFiles, dragging, recoverable, folders = true, compact = false }: Props) {
   const t = useCopy();
   const { fileInput, folderInput, openFiles, openFolder, onChange } = usePickers(onFiles);
 
@@ -54,8 +55,8 @@ export function Dropzone({ onFiles, dragging, folders = true, compact = false }:
 
       <div className="dz-body">
         <TransferArt />
-        <h2 className="dz-title">{t(dragging ? "release" : "drop")}</h2>
-        <p className="dz-sub">{t("dropNote")}</p>
+        <h2 className="dz-title">{t(dragging ? "release" : recoverable ? "recover" : "drop")}</h2>
+        <p className="dz-sub">{t(recoverable ? "pickAgain" : "dropNote")}</p>
         <div className="dz-actions">
           <Button
             variant="primary"

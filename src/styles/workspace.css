@@ -316,3 +316,20 @@ h1,h2,h3 {font-weight:700;letter-spacing:-.045em}
 @media(prefers-reduced-motion:reduce) {
   .dz .sheets {transform:none !important}
 }
+
+/* Keep recovery actions readable even when a long filename takes the entire row. */
+.qi-help {font-size:14px;line-height:1.45;color:var(--text-2);text-wrap:pretty}
+.qi-recovery {gap:8px;flex-wrap:wrap}
+.qi-recovery .btn {padding-inline:13px}
+.qi[data-state=cancelled] {border-color:var(--accent-line)}
+.qi[data-state=error] .progress-bar,.qi[data-state=cancelled] .progress-bar {background:var(--accent)}
+@media (pointer:coarse), (max-width:640px) {
+  .queue .btn,.encryption-control,.dash-head .tools .btn,.opts .seg-opt {min-height:44px}
+  .queue .btn-icon,.queue .btn-icon-sm {min-width:44px}
+  .qi-row {gap:8px}
+  .qi-recovery .btn-primary {flex:1}
+  .qi .qi-done-icon {display:none}
+  .qi .linkbox {min-height:54px}
+  .dz .dz-sub {line-height:1.45;text-wrap:pretty}
+  .queue-head-row .num {margin-left:0}
+}

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useCopy, failureMessage } from "@/lib/i18n";
-import { Check, CircleAlert, CircleCheck, KeyRound, Lock, RotateCcw, X } from "lucide-react";
+import { Check, CircleAlert, CircleCheck, KeyRound, Lock, Pause, Play, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { FileIcon } from "@/components/file-icon";
@@ -50,7 +50,7 @@ export function UploadQueue({ items, onCancel, onRetry, onRemove, onClearFinishe
   const loadedBytes = items.reduce((sum, i) => sum + (i.state === "done" ? i.total : i.loaded), 0);
   const overall = totalBytes > 0 ? (loadedBytes / totalBytes) * 100 : 0;
   const moving = items.some((i) => i.state === "uploading");
-  const finished = items.some((i) => i.state !== "uploading" && i.state !== "pending");
+  const finished = done.length > 0;
 
   return (
     <section aria-label={t("queue")} className="card queue">
@@ -60,6 +60,7 @@ export function UploadQueue({ items, onCancel, onRetry, onRemove, onClearFinishe
             <CircleCheck size={18} color="var(--ok-text)" aria-hidden /> : <CircleAlert size={18} aria-hidden />}
           <strong>{active.length ? t(items.length === 1 ? "singleUpload" : "uploading", {n:done.length,total:items.length})
             : done.length === items.length ? t(done.length === 1 ? "complete" : "completed", {n:done.length})
+            : items.length === 1 ? t(items[0].state === "cancelled" ? "paused" : "issue")
             : t("incomplete",{n:done.length,total:items.length})}</strong>
           {moving && <span className="muted">{t("stay")}</span>}
           <span className="num">{formatBytes(loadedBytes)} / {formatBytes(totalBytes)}</span>
@@ -108,6 +109,8 @@ function QueueRow({
 }) {
   const t = useCopy();
   const name = item.file.name;
+  const stopped = item.state === "cancelled" || item.state === "error";
+  const canResume = item.state === "cancelled" || item.confirmed > 0;
   const kind = fileKind(item.file.type, name);
   const pct = item.state === "done" ? 100 : item.total > 0 ? (item.loaded / item.total) * 100 : 0;
 
@@ -127,10 +130,11 @@ function QueueRow({
           </p>
           <p className="qi-status">
             {item.state === "pending" && <span>{t("pending")}</span>}
-            {item.state === "uploading" && (
+            {item.state === "uploading" && item.finishing && <span>{t("finishing")}</span>}
+            {item.state === "uploading" && !item.finishing && (
               <>
                 <span className="num">
-                  {formatBytes(item.loaded)} / {formatBytes(item.total)} · {Math.round(pct)}%
+                  {formatBytes(item.loaded)} / {formatBytes(item.total)} · {Math.min(99, Math.round(pct))}%
                 </span>
                 {rate > 0 && <span className="num">{formatRate(rate)}</span>}
                 {Number.isFinite(eta) && <span>{formatEta(eta)}</span>}
@@ -149,26 +153,15 @@ function QueueRow({
                 )}
               </>
             )}
-            {item.state === "error" && <span className="err">{failureMessage(item.error)}</span>}
-            {item.state === "cancelled" && <span>{t("cancelled")}</span>}
+            {stopped && <span>{t("confirmed", {size:formatBytes(item.confirmed)})} · {Math.round(pct)}%</span>}
           </p>
         </div>
 
         <div className="qi-actions">
-          {(item.state === "uploading" || item.state === "pending") && (
-            <Button variant="ghost" size="icon-sm" aria-label={t("cancel")+" "+name} title={t("cancel")} onClick={() => onCancel(item.key)}>
-              <X />
+          {(item.state === "uploading" || item.state === "pending") && !item.finishing && (
+            <Button variant="outline" size="icon" aria-label={t("pause")+" "+name} title={t("pause")} onClick={() => onCancel(item.key)}>
+              <Pause />
             </Button>
-          )}
-          {(item.state === "error" || item.state === "cancelled") && (
-            <>
-              <Button variant="ghost" size="icon-sm" aria-label={t("retry")+" "+name} title={t("retry")} onClick={() => onRetry(item.key)}>
-                <RotateCcw />
-              </Button>
-              <Button variant="ghost" size="icon-sm" aria-label={t("remove")+" "+name} title={t("remove")} onClick={() => onRemove(item.key)}>
-                <X />
-              </Button>
-            </>
           )}
           {item.state === "done" && item.result && !guestMode && (
             <>
@@ -184,8 +177,22 @@ function QueueRow({
         </div>
       </div>
 
-      {(item.state === "uploading" || item.state === "pending") && (
+      {item.state !== "done" && (
         <Progress value={pct} live={item.state === "uploading"} size="sm" label={t("progress")+" "+name} />
+      )}
+
+      {stopped && (
+        <>
+          {item.state === "error" && <p className="qi-help" role="alert">{failureMessage(item.error)}</p>}
+          <div className="qi-actions qi-recovery">
+            <Button variant="primary" size="sm" aria-label={t(canResume ? "resumeUpload" : "retry")+" "+name} onClick={() => onRetry(item.key)}>
+              {canResume ? <Play /> : <RotateCcw />}{t(canResume ? "resumeUpload" : "retry")}
+            </Button>
+            <Button variant="ghost" size="sm" aria-label={t("remove")+" "+name} onClick={() => onRemove(item.key)}>
+              {t("remove")}
+            </Button>
+          </div>
+        </>
       )}
 
       {item.state === "done" && item.result && !guestMode && <LinkBox path={item.result.downloadUrl} />}

@@ -1,7 +1,7 @@
 /**
  * The upload queue.
  *
- * Files go up two at a time: firing them all at once splits the bandwidth
+ * Touch screens send one file at a time. Other devices send two: firing them all at once splits the bandwidth
  * across many connections and nothing finishes, which with multi-GB videos is
  * the worst possible outcome. Two keeps the link busy and something visibly
  * moving.
@@ -10,17 +10,15 @@
  * is born here, written to the local keyring before the first byte leaves
  * (a resume with a lost key would produce a Frankenstein bundle), and moved to
  * hang off the file id once the upload completes. The transport underneath
- * (`chunked-upload.ts`) never learns that encryption exists.
+ * (`chunked-upload.ts`) keeps the checkpoint local to this browser.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { failureMessage } from "./i18n";
-import { toast } from "@/lib/toast";
+import { claveDesdeFragmento } from "./e2ee";
+import { forgetLegacy, legacyMarker, forgetMarker, hasPending, markerFor, readMarker, scopeFor } from "./resume";
 import { uploadFileInChunks, type UploadHandle, type UploadResult } from "@/lib/chunked-upload";
 import {
   NOMBRE_CIFRADO,
   TIPO_CIFRADO,
-  apuntarClaveEnVuelo,
-  claveEnVuelo,
   consolidarClave,
   fuenteCifrada,
 } from "@/lib/e2ee-client";
@@ -31,7 +29,10 @@ export interface QueueItem {
   key: string;
   file: File;
   state: ItemState;
-  /** Bytes the server has confirmed. */
+  settings: Pick<QueueOptions, "ttlHours" | "maxDownloads" | "encrypt">;
+  confirmed: number;
+  finishing?: boolean;
+  /** Live progress includes bytes that may still need retransmission. */
   loaded: number;
   /** Bytes on the wire for this upload (the encrypted bundle is a little larger). */
   total: number;
@@ -44,6 +45,7 @@ export interface QueueItem {
 }
 
 export interface QueueOptions {
+  account: string;
   ttlHours: number;
   maxDownloads: number;
   /** Encrypt in the browser before the first byte leaves it. */
@@ -58,6 +60,7 @@ export interface QueueOptions {
 const MAX_PARALLEL = 2;
 
 export function useUploadQueue({
+  account,
   ttlHours,
   maxDownloads,
   encrypt,
@@ -65,6 +68,12 @@ export function useUploadQueue({
   headers,
   onUnauthorized,
 }: QueueOptions) {
+  const [recoverable, setRecoverable] = useState(false);
+  useEffect(() => {
+    let current = true;
+    void hasPending(account).then(value => { if (current) setRecoverable(value); });
+    return () => { current = false; };
+  }, [account]);
   const [items, setItems] = useState<QueueItem[]>([]);
   // The queue lives in a ref and state mirrors it for painting: the logic reads
   // the current list outside the render cycle, and never mutates an object
@@ -72,9 +81,9 @@ export function useUploadQueue({
   const queue = useRef<QueueItem[]>([]);
   const handles = useRef(new Map<string, UploadHandle>());
   const running = useRef(0);
+  const acquiring = useRef(false);
   const wakeLock = useRef<WakeLockSentinel | null>(null);
-  // Options are read when each upload starts, not when it is queued: changing
-  // them affects whatever is still pending without rebuilding the queue.
+  // Snapshot settings on selection. A retry must keep the original encryption mode.
   const options = useRef({ ttlHours, maxDownloads, encrypt, headers, onCompleted, onUnauthorized });
   useEffect(() => {
     options.current = { ttlHours, maxDownloads, encrypt, headers, onCompleted, onUnauthorized };
@@ -98,14 +107,19 @@ export function useUploadQueue({
    * come back and pick the file again. This avoids that in the first place.
    */
   const acquireWakeLock = useCallback(async () => {
-    if (wakeLock.current || !("wakeLock" in navigator)) return;
+    if (acquiring.current || wakeLock.current || !("wakeLock" in navigator)) return;
+    acquiring.current = true;
     try {
-      wakeLock.current = await navigator.wakeLock.request("screen");
-      wakeLock.current.addEventListener("release", () => {
-        wakeLock.current = null;
+      const lock = await navigator.wakeLock.request("screen");
+      if (!running.current) { await lock.release(); return; }
+      wakeLock.current = lock;
+      lock.addEventListener("release", () => {
+        if (wakeLock.current === lock) wakeLock.current = null;
       });
     } catch {
       // The browser may refuse (background tab, low battery).
+    } finally {
+      acquiring.current = false;
     }
   }, []);
 
@@ -126,19 +140,21 @@ export function useUploadQueue({
   const pumpRef = useRef<() => void>(() => {});
 
   const pump = useCallback(() => {
+    // On touch screens keep two part workers on one file instead of four on two.
+    const limit = matchMedia("(pointer: coarse)").matches ? 1 : MAX_PARALLEL;
     for (const item of queue.current) {
-      if (running.current >= MAX_PARALLEL) break;
+      if (running.current >= limit) break;
       if (item.state !== "pending") continue;
 
       const { key, file } = item;
-      const opts = options.current;
+      const opts = { ...options.current, ...item.settings };
       running.current += 1;
       update(key, { state: "uploading" });
       void acquireWakeLock();
 
-      const onProgress = ({ loaded, total, resumed }: { loaded: number; total: number; resumed: boolean }) => {
+      const onProgress = ({ loaded, confirmed, total, resumed }: { loaded: number; confirmed: number; total: number; resumed: boolean }) => {
         const current = queue.current.find((it) => it.key === key);
-        const patch: Partial<QueueItem> = { loaded, total, resumed };
+        const patch: Partial<QueueItem> = { loaded, confirmed, total, resumed, finishing: confirmed === total };
         if (current && current.startedAt === undefined) {
           patch.startedAt = Date.now();
           patch.baseline = loaded;
@@ -152,39 +168,45 @@ export function useUploadQueue({
       let cancelled = false;
       const control = { abort: () => { cancelled = true; } };
       const promise: Promise<UploadResult & { encrypted: boolean }> = (async () => {
-        if (!opts.encrypt) {
+        if (!navigator.onLine) throw new Error("Network unavailable");
+        const marker = markerFor(await scopeFor(account), file, opts.encrypt, opts.ttlHours, opts.maxDownloads);
+        const checkpoint = readMarker(marker, opts.encrypt) ?? legacyMarker(file, opts.encrypt);
+        if (checkpoint) update(key, { confirmed: checkpoint.confirmed, loaded: checkpoint.confirmed });
+        const send = async (checkpoint?: ReturnType<typeof readMarker>) => {
+          const previousKey = checkpoint?.fragment ? claveDesdeFragmento(checkpoint.fragment) : null;
+          const source = opts.encrypt ? await fuenteCifrada(file, previousKey ?? undefined) : undefined;
+          if (cancelled) throw new Error("ABORTED");
           const inner = uploadFileInChunks(file, {
+            marker, checkpoint, fragment: source?.fragmento,
             ttlHours: opts.ttlHours,
             maxDownloads: opts.maxDownloads,
             onProgress,
             headers: opts.headers,
+            fuente: source,
+            neutro: { filename: NOMBRE_CIFRADO, mimeType: TIPO_CIFRADO },
           });
-          control.abort = inner.abort;
+          control.abort = () => { cancelled = true; inner.abort(); };
           const result = await inner.promise;
-          return { ...result, encrypted: false };
-        }
-        const previousKey = claveEnVuelo(file) ?? undefined;
-        const source = await fuenteCifrada(file, previousKey);
-        if (cancelled) throw new Error("ABORTED");
-        apuntarClaveEnVuelo(file, source.fragmento);
-        const inner = uploadFileInChunks(file, {
-          ttlHours: opts.ttlHours,
-          maxDownloads: opts.maxDownloads,
-          onProgress,
-          headers: opts.headers,
-          fuente: source,
-          neutro: { filename: NOMBRE_CIFRADO, mimeType: TIPO_CIFRADO },
-        });
-        control.abort = inner.abort;
-        const result = await inner.promise;
-        consolidarClave(file, result.id, source.fragmento);
-        // The useful link carries the key; the real name is the file's own.
-        return {
-          ...result,
-          originalName: file.name,
-          downloadUrl: `${result.downloadUrl}#${source.fragmento}`,
-          encrypted: true,
+          if (source) consolidarClave(file, result.id, source.fragmento);
+          forgetMarker(marker, result.id);
+          forgetLegacy(file, result.id, source?.fragmento);
+          if (!source) return { ...result, encrypted: false };
+          // The useful link carries the key; the real name is the file's own.
+          return {
+            ...result,
+            originalName: file.name,
+            downloadUrl: `${result.downloadUrl}#${source.fragmento}`,
+            encrypted: true,
+          };
         };
+        try {
+          return await send(checkpoint);
+        } catch (error) {
+          if (cancelled) throw new Error("ABORTED", { cause: error });
+          // A stale session must never lend its encryption key to a new one.
+          if (checkpoint && error instanceof Error && error.message === "START_FRESH") return send();
+          throw error;
+        }
       })();
       handles.current.set(key, { promise, abort: () => control.abort() });
 
@@ -192,6 +214,7 @@ export function useUploadQueue({
         .then((result) => {
           const current = queue.current.find((it) => it.key === key);
           update(key, { state: "done", result, loaded: current?.total ?? result.size });
+          void hasPending(account).then(setRecoverable);
           options.current.onCompleted?.();
         })
         .catch((error: unknown) => {
@@ -205,11 +228,12 @@ export function useUploadQueue({
             }
             return;
           }
+          const saved = queue.current.find(it => it.key === key)?.confirmed ?? 0;
+          update(key, { loaded: saved, finishing: false });
           if (message === "ABORTED") {
             update(key, { state: "cancelled" });
           } else {
             update(key, { state: "error", error: message });
-            toast.error(file.name, failureMessage(message));
           }
         })
         .finally(() => {
@@ -219,7 +243,7 @@ export function useUploadQueue({
           setTimeout(() => pumpRef.current(), 0);
         });
     }
-  }, [acquireWakeLock, releaseWakeLock, update]);
+  }, [account, acquireWakeLock, releaseWakeLock, update]);
 
   useEffect(() => {
     pumpRef.current = pump;
@@ -229,13 +253,16 @@ export function useUploadQueue({
     (files: File[]) => {
       if (files.length === 0) return;
       const base = queue.current.length;
+      const { ttlHours, maxDownloads, encrypt } = options.current;
       commit([
         ...queue.current,
         ...files.map((file, i) => ({
           // Stable even when name and size repeat within the same batch.
           key: `${file.name}:${file.size}:${file.lastModified}:${base + i}:${Date.now()}`,
           file,
+          settings: { ttlHours, maxDownloads, encrypt },
           state: "pending" as ItemState,
+          confirmed: 0,
           loaded: 0,
           total: file.size,
           resumed: false,
@@ -257,10 +284,12 @@ export function useUploadQueue({
     (key: string) => {
       const item = queue.current.find((it) => it.key === key);
       if (!item || (item.state !== "error" && item.state !== "cancelled")) return;
-      commit(queue.current.filter((it) => it.key !== key));
-      enqueue([item.file]);
+      commit([...queue.current.filter(it => it.key !== key), {
+        ...item, state: "pending", error: undefined, startedAt: undefined, baseline: undefined
+      }]);
+      setTimeout(() => pumpRef.current(), 0);
     },
-    [commit, enqueue]
+    [commit]
   );
 
   const remove = useCallback(
@@ -271,8 +300,8 @@ export function useUploadQueue({
   );
 
   const clearFinished = useCallback(() => {
-    commit(queue.current.filter((it) => it.state === "pending" || it.state === "uploading"));
+    commit(queue.current.filter(it => it.state !== "done"));
   }, [commit]);
 
-  return { items, enqueue, cancel, retry, remove, clearFinished };
+  return { recoverable, items, enqueue, cancel, retry, remove, clearFinished };
 }
