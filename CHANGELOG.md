@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.6.1 — 2026-12-17
 
 - Add a private, lease-based deployment check for in-flight transfers and
   pending resumable uploads. Existing links and storage formats are unchanged.
