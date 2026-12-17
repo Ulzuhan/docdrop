@@ -76,7 +76,7 @@ async function sha256Hex(blob: Blob | Uint8Array<ArrayBuffer>): Promise<string |
 function putPart(
   uploadId: string,
   index: number,
-  blob: Blob,
+  body: Uint8Array<ArrayBuffer>,
   signal: AbortSignal,
   onBytes: (bytes: number) => void,
   checksum: string | null,
@@ -126,7 +126,7 @@ function putPart(
     for (const [name, value] of Object.entries(headers ?? {})) {
       xhr.setRequestHeader(name, value);
     }
-    xhr.send(blob);
+    xhr.send(body);
   });
 }
 
@@ -275,19 +275,22 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
           ? await fuente.rango(start, end) as Uint8Array<ArrayBuffer>
           : file.slice(start, end);
         check(signal);
-        const checksum = await sha256Hex(data);
+        // A service worker can retain Blob-backed XHR bodies beyond the
+        // lifetime of the request in Chromium. Send the same bounded byte
+        // buffer we hash so multi-GiB transfers do not exhaust the blob pool.
+        const body = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
+        const checksum = await sha256Hex(body);
         check(signal);
-        const blob = data instanceof Blob ? data : new Blob([data]);
         let attempt = 0;
         let sent = 0;
         for (;;) {
           check(signal);
           try {
-            await putPart(uploadId, index, blob, signal, delta => {
+            await putPart(uploadId, index, body, signal, delta => {
               sent += delta;
               report(delta);
             }, checksum, headers);
-            confirmed += blob.size;
+            confirmed += body.byteLength;
             saved.confirmed = confirmed;
             writeMarker(marker, saved);
             report(-sent);
