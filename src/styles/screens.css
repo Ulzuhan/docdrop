@@ -1,5 +1,5 @@
 /* ─────────────────────────────────────────────────────────────────────────
-   Screen layouts: landing, dashboard, guest and download.
+   Screen layouts: landing, dashboard and guest.
    ───────────────────────────────────────────────────────────────────────── */
 
 /* ── Guest ──────────────────────────────────────────────────────────── */
@@ -59,84 +59,4 @@
 }
 .state .btn {
   margin-top: 10px;
-}
-
-/* ── Download ───────────────────────────────────────────────────────── */
-.dl {
-  display: grid;
-  gap: 18px;
-  padding: 32px 0 24px;
-}
-@media (min-width: 720px) {
-  .dl {
-    padding-top: 56px;
-  }
-}
-.dl-hero {
-  display: grid;
-  justify-items: center;
-  gap: 12px;
-  text-align: center;
-}
-.dl-hero h1 {
-  font-size: clamp(1.45rem, 3.5vw, 1.9rem);
-  overflow-wrap: anywhere;
-}
-.dl-hero .sub {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 6px 10px;
-  font-size: 13.5px;
-  color: var(--text-2);
-}
-.dl-hero .sub .size {
-  font-family: var(--font-mono);
-  font-size: 13px;
-  color: var(--text);
-}
-.dl-actions {
-  display: flex;
-  gap: 8px;
-}
-.dl-actions .btn-lg {
-  flex: 1;
-}
-.dl-fine {
-  text-align: center;
-  font-size: 12.5px;
-  color: var(--text-3);
-}
-.dl-progress {
-  display: grid;
-  gap: 8px;
-  padding: 14px 16px;
-}
-.dl-progress-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-}
-.dl-progress-row .num {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-2);
-}
-.dl-back {
-  margin-top: 8px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--text-3);
-}
-.dl-back a {
-  color: var(--text-2);
-  text-decoration: underline;
-  text-underline-offset: 4px;
-  text-decoration-color: var(--line-2);
-}
-.dl-back a:hover {
-  color: var(--text);
 }

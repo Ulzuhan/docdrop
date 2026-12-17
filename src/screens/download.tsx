@@ -1,459 +1,402 @@
-import { useCopy } from "@/lib/i18n";
-import type { Message } from "@/lib/messages";
 import { useCallback, useEffect, useState } from "react";
-import { Download, Flame, KeyRound, Loader, Lock, Save, Share2, ShieldAlert, Clock } from "lucide-react";
-import { Header } from "@/components/header";
-import { Button, LinkButton } from "@/components/ui/button";
-import { Progress } from "@/components/ui/progress";
-import { Skeleton } from "@/components/ui/skeleton";
-import { FileIcon } from "@/components/file-icon";
-import { QrButton, ShareButton } from "@/components/link-actions";
-import { fetchFileInfo, type PublicFileInfo } from "@/lib/api";
-import { type CabeceraE2EE, claveDesdeFragmento, descifrarCabecera, abrirFlujo, leerPrefijo } from "@/lib/e2ee";
 import {
-  FalloFlujo,
-  descargaEnFlujoDisponible,
-  descargarEnFlujo,
-  entornoSinFlujo,
-  entradaLlavero,
-  esIOS,
-} from "@/lib/e2ee-client";
-import { resilientBody, verifiedBlob } from "@/lib/download-stream";
-import { fileKind } from "@/lib/file-kind";
-import { formatBytes, formatDateTime, formatRemaining } from "@/lib/format";
+  ArrowDownToLine,
+  ArrowUpRight,
+  CircleCheck,
+  Clock3,
+  Download,
+  Info,
+  KeyRound,
+  Link2,
+  Pause,
+  Play,
+  RotateCcw,
+  Share2,
+  ShieldCheck,
+  TriangleAlert,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { Header } from "@/components/header";
+import { Action } from "@/components/recipient/controls";
+import { Blocked, Preview, PreviewLoading, type BlockReason } from "@/components/recipient/preview";
+import { Details, Share, Unavailable } from "@/components/recipient/panels";
+import { useDelivery } from "@/components/recipient/use-delivery";
+import { fetchFileInfo } from "@/lib/api";
+import { descargaEnFlujoDisponible } from "@/lib/e2ee-client";
+import { formatAgo, formatBytes, formatRemaining } from "@/lib/format";
+import { useCopy } from "@/lib/i18n";
 import { routeParams } from "@/lib/navigation";
+import { previewKind, type PreviewFacts } from "@/lib/preview";
+import { filenameParts, unlock, type RecipientFile } from "@/lib/recipient";
 import { useNow } from "@/lib/use-now";
+import { useLocale } from "@/navigation/locale";
 
-/** What stays in memory after decrypting: the file, ready to be saved. */
-interface Decrypted {
-  blob: Blob;
-  url: string;
-  name: string;
-  type: string;
+type State = { file: RecipientFile } | { reason: BlockReason; rate?: boolean };
+
+function initials(name: string) {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => Array.from(part)[0])
+    .join("")
+    .toUpperCase();
 }
 
-type State =
-  | { status: "loading" }
-  | { status: "error"; error: string; reason: "expired" | "exhausted" | null }
-  | { status: "ready"; info: PublicFileInfo };
-
-/** In memory: above this, the page warns before trying. */
-const MEMORY_WARNING = 1.5 * 1024 * 1024 * 1024;
-
-function fromBase64(text: string): Uint8Array {
-  const bin = atob(text);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
+function Closed({ reason, rate, retry }: { reason: BlockReason; rate?: boolean; retry: () => void }) {
+  return (
+    <section className="transfer closed">
+      <Blocked reason={reason} />
+      <Unavailable key={reason} reason={reason} rate={rate} retry={retry} />
+    </section>
+  );
 }
 
-function isMedia(type: string, family: "image" | "video" | "audio"): boolean {
-  return type.startsWith(`${family}/`) && type !== "image/svg+xml";
+function Ready({ file, retry }: { file: RecipientFile; retry: () => void }) {
+  const t = useCopy();
+  const { info, key, size } = file;
+  const [facts, setFacts] = useState<PreviewFacts>({});
+  const [modal, setModal] = useState<"share" | "details">();
+  const [closed, setClosed] = useState<BlockReason>();
+  const [remaining, setRemaining] = useState(
+    info.maxDownloads ? info.maxDownloads - info.downloadCount : null,
+  );
+  const now = useNow(30_000);
+  useEffect(() => {
+    // The API allows 30 days, beyond the signed 32-bit setTimeout limit.
+    // The regular clock brings us into the last minute for an exact cutoff.
+    if (info.expiresAt <= now || info.expiresAt - now > 60_000) return;
+    const timer = setTimeout(() => setClosed("expired"), Math.max(0, info.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [info.expiresAt, now]);
+  const refresh = useCallback(async () => {
+    const result = await fetchFileInfo(info.id);
+    if (result.ok) {
+      const next = result.info;
+      if (next.maxDownloads) {
+        setRemaining((previous) =>
+          Math.min(previous ?? next.maxDownloads, next.maxDownloads - next.downloadCount),
+        );
+      }
+    } else if (result.reason || result.status === 404) {
+      setClosed(result.reason ?? "missing");
+    }
+  }, [info.id]);
+
+  // A link can expire, be removed or be used up in a second tab. Do not
+  // replace a running reader or a locally verified copy when this happens.
+  useEffect(() => {
+    const onReturn = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    return () => document.removeEventListener("visibilitychange", onReturn);
+  }, [refresh]);
+
+  const delivery = useDelivery(file, refresh);
+  const { transfer, complete, failure, native } = delivery;
+  const gone = info.expiresAt <= now ? "expired" : closed;
+  const shareable = !gone && !(complete && info.maxDownloads - info.downloadCount === 1) && !native;
+  const last = remaining === 1;
+  const { stem, suffix } = filenameParts(file.name);
+  const letters = Array.from(stem);
+  const title =
+    letters.length > 48 ? letters.slice(0, 24).join("") + "…" + letters.slice(-11).join("") : stem;
+  const amount = formatBytes(size);
+  const held = transfer?.phase === "paused" || transfer?.phase === "interrupted";
+  const percent = transfer && size ? Math.min(100, Math.floor((transfer.bytes / size) * 100)) : 0;
+  const phase = transfer?.phase;
+  const memoryWarning = !!key && size > 1.5 * 1024 ** 3 && !descargaEnFlujoDisponible();
+
+  if (gone && !complete && !transfer && !native) return <Closed reason={gone} retry={retry} />;
+  // Only local authenticated bytes may ever replace the encrypted placeholder.
+  // Keep a running media element alive through playback and language changes.
+  const local =
+    key || (info.maxDownloads > 0 && (gone || last || previewKind(file, false) === "limited"))
+      ? complete?.blob
+      : undefined;
+  return (
+    <section className="transfer" aria-label={t("shared")}>
+      {complete && !complete.blob ? (
+        <Blocked reason="saved" />
+      ) : (
+        <Preview key={local ? "local" : "remote"} file={file} blob={local} report={setFacts} />
+      )}
+      <div className="info">
+        <div className={"eyebrow" + (key ? " protected" : "")}>
+          {key ? (
+            <>
+              <ShieldCheck size={16} />
+              {t("e2e")}
+            </>
+          ) : (
+            t("shared")
+          )}
+        </div>
+        <h1
+          className={letters.length > 28 ? "long" : ""}
+          title={delivery.filename}
+          aria-label={delivery.filename}
+        >
+          <bdi>{title}</bdi>
+          <span>{suffix}</span>
+        </h1>
+        <div className="byline">
+          {info.uploadedBy && (
+            <>
+              <i aria-hidden>{initials(info.uploadedBy)}</i>
+              <span>
+                {t("senderLabel")}{" "}
+                <b>
+                  <bdi>{info.uploadedBy}</bdi>
+                </b>
+              </span>
+              <i className="sep" />
+            </>
+          )}
+          <span>{formatAgo(info.uploadedAt, now)}</span>
+          {(key || complete || native) && (
+            <>
+              <i className="sep" />
+              <span>{amount}</span>
+            </>
+          )}
+        </div>
+        {complete || native ? (
+          <div className="notice saved" role="status">
+            {native ? <Download /> : <CircleCheck />}
+            <div>
+              {complete && <b>{t("success")}</b>}
+              <p>
+                {t(
+                  native
+                    ? "nativeDownload"
+                    : complete?.manual
+                      ? "saveLocal"
+                      : complete?.url
+                        ? "savedNote"
+                        : "diskReady",
+                )}
+              </p>
+            </div>
+          </div>
+        ) : transfer ? (
+          <div className="delivery-progress">
+            <div role="status">
+              {(phase === "interrupted" || phase === "retrying") && <WifiOff />}
+              {t(
+                phase === "paused"
+                  ? "downloadPaused"
+                  : phase === "interrupted"
+                    ? "interrupted"
+                    : phase === "retrying"
+                      ? "retryingDownload"
+                      : key
+                        ? "decrypting"
+                        : "inProgress",
+              )}
+            </div>
+            <progress max={100} value={percent} aria-label={t("progress")} />
+            <div className="numbers">
+              <span>
+                {formatBytes(transfer.bytes)} / {amount}
+              </span>
+              <b>{percent}%</b>
+            </div>
+            <small>{t(phase === "interrupted" ? "keepTab" : "downloadTab")}</small>
+          </div>
+        ) : (
+          <dl className="meta">
+            <div>
+              <dt>
+                <Clock3 />
+                {t("expiresLabel")}
+              </dt>
+              <dd>{formatRemaining(info.expiresAt, now)}</dd>
+            </div>
+            <div>
+              <dt>
+                <ArrowDownToLine />
+                {t("remainingLabel")}
+              </dt>
+              <dd className={last ? "warn" : ""}>{last ? t("one") : (remaining ?? t("unlimited"))}</dd>
+            </div>
+          </dl>
+        )}
+        {!transfer && !complete && !native && (last || memoryWarning) && (
+          <div className="notice warning">
+            <TriangleAlert />
+            <div>
+              {last && <p>{t("lastHelp")}</p>}
+              {memoryWarning && <p>{t("memory")}</p>}
+            </div>
+          </div>
+        )}
+        {failure && (
+          <p className="delivery-error" role="alert">
+            {t(failure.key, { status: failure.status ?? "" })}
+          </p>
+        )}
+        <div className="actions dl-actions">
+          {transfer ? (
+            <>
+              <button className="primary" onClick={delivery.toggle}>
+                {held ? <Play /> : <Pause />}
+                {t(held ? "resume" : "pause")}
+              </button>
+              <Action label={t("cancel")} className="secondary" onClick={delivery.cancel}>
+                <X />
+              </Action>
+            </>
+          ) : (
+            <>
+              {native && (
+                <button className="primary" onClick={retry}>
+                  <RotateCcw />
+                  {t("refreshLink")}
+                </button>
+              )}
+              {!complete && !native && (
+                <button className="primary btn-primary" onClick={delivery.start}>
+                  {key ? <KeyRound /> : <Download />}
+                  <span>{t(key ? "decrypt" : "download")}</span>
+                  {!key && (
+                    <>
+                      <i />
+                      <span>{amount}</span>
+                    </>
+                  )}
+                </button>
+              )}
+              {complete?.url && (
+                <a className="primary" href={complete.url} download={delivery.filename}>
+                  <Download />
+                  {t(complete.manual ? "saveFile" : "saveCopy")}
+                </a>
+              )}
+              {delivery.canShare && (
+                <Action className="secondary share-file" label={t("shareFile")} onClick={delivery.shareFile}>
+                  <Share2 />
+                </Action>
+              )}
+              {complete && !complete.url ? (
+                shareable ? (
+                  <button className="primary share-link" onClick={() => setModal("share")}>
+                    <Share2 />
+                    {t("share")}
+                  </button>
+                ) : (
+                  <a href="/" className="primary">
+                    {t("sendFile")}
+                    <ArrowUpRight />
+                  </a>
+                )
+              ) : (
+                shareable &&
+                !delivery.canShare && (
+                  <Action
+                    className="secondary share-link"
+                    label={t("share")}
+                    onClick={() => setModal("share")}
+                  >
+                    <Share2 />
+                  </Action>
+                )
+              )}
+            </>
+          )}
+        </div>
+        <div className="extras">
+          <button className="subbtn" onClick={() => setModal("details")}>
+            <Info size={16} />
+            {t("details")}
+          </button>
+          {shareable && delivery.canShare && (
+            <button className="subbtn share-link" onClick={() => setModal("share")}>
+              <Link2 size={16} />
+              {t("share")}
+            </button>
+          )}
+        </div>
+      </div>
+      {modal === "share" && shareable && <Share file={file} close={() => setModal(undefined)} />}
+      {modal === "details" && <Details file={file} facts={facts} close={() => setModal(undefined)} />}
+    </section>
+  );
 }
 
-/**
- * The download page, /d/<id>.
- *
- * For an encrypted file the key is the fragment of the URL: the part the
- * browser never sends to any server. With it, the encrypted header from
- * /api/info opens here and shows the real name before a download is spent; the
- * file itself is decrypted in this browser, streamed to disk where the browser
- * allows it and in memory where it does not.
- */
+function Recipient({ id, fragment }: { id: string; fragment: string }) {
+  const [state, setState] = useState<State>();
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    async function load(): Promise<State> {
+      const result = await fetchFileInfo(id);
+      if (!result.ok) {
+        return {
+          reason: result.reason ?? (result.status === 404 ? "missing" : "offline"),
+          rate: result.status === 429,
+        };
+      }
+      if (result.info.encrypted && fragment && !globalThis.crypto?.subtle) return { reason: "unsupported" };
+      const file = await unlock(result.info, fragment);
+      return typeof file === "string" ? { reason: file } : { file };
+    }
+    void load()
+      .then((result) => {
+        if (active) setState(result);
+      })
+      .catch(() => {
+        if (active) setState({ reason: "damaged" });
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, fragment, attempt]);
+  const reload = () => {
+    setState(undefined);
+    retry((n) => n + 1);
+  };
+  if (!state)
+    return (
+      <section className="transfer">
+        <PreviewLoading />
+      </section>
+    );
+  return "file" in state ? <Ready file={state.file} retry={reload} /> : <Closed {...state} retry={reload} />;
+}
+
 export function DownloadPage() {
   const t = useCopy();
   const { id } = routeParams();
-  const [state, setState] = useState<State>({ status: "loading" });
-  const [downloading, setDownloading] = useState(false);
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [fragment] = useState(() => window.location.hash || null);
-  const [header, setHeader] = useState<CabeceraE2EE | null>(null);
-  const [badKey, setBadKey] = useState(false);
-  const [keyringName] = useState(() => entradaLlavero(id)?.name ?? null);
-  const [decryptedName, setDecryptedName] = useState<string | null>(null);
-  const [failure, setFailure] = useState<{key:Message; status?:number} | null>(null);
-  const [ready, setReady] = useState<Decrypted | null>(null);
-  const now = useNow();
-
-  const load = useCallback(async () => {
-    const result = await fetchFileInfo(id);
-    if (result.ok) setState({ status: "ready", info: result.info });
-    else setState({ status: "error", error: result.error, reason: result.reason });
-  }, [id]);
-
+  const { labs } = useLocale();
+  const [fragment, setFragment] = useState(() => window.location.hash);
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  const info = state.status === "ready" ? state.info : null;
-  const encrypted = Boolean(info?.encrypted);
-  const key = fragment ? claveDesdeFragmento(fragment) : null;
-
-  // Open the header as soon as there is a key and a header. If the key does not
-  // open the header it will not open the file either, and that is said before a
-  // download is spent finding out.
-  useEffect(() => {
-    if (!info?.header || !fragment) return;
-    const k = claveDesdeFragmento(fragment);
-    if (!k) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const prefix = leerPrefijo(fromBase64(info.header!));
-        if (!prefix) throw new Error("format");
-        const opened = await descifrarCabecera(k, prefix.cabeceraCifrada);
-        if (!cancelled) setHeader(opened);
-      } catch {
-        if (!cancelled) setBadKey(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [info?.header, fragment]);
-
-  // Blobs are released on unmount, not before: a save button pressed late has
-  // to still point at something.
-  useEffect(() => {
-    return () => {
-      if (ready) URL.revokeObjectURL(ready.url);
-    };
-  }, [ready]);
-
-  function downloadPlain() {
-    setDownloading(true);
-    // Direct navigation: the browser handles the download and can resume it,
-    // since the server supports Range requests.
-    window.location.href = `/api/download/${id}`;
-    setTimeout(() => setDownloading(false), 2500);
-  }
-
-  /** A server status, said as what it is and not as a key problem. */
-  async function explain(status: number) {
-    if (status === 410) {
-      await load();
-      return;
-    }
-    if (status === 429) {
-      setFailure({key:"rate"});
-      return;
-    }
-    setFailure({key:"serverError",status});
-  }
-
-  /** The decrypted file, handed over as a download or through the share sheet. */
-  function save(d: Decrypted) {
-    const file = new File([d.blob], d.name, { type: d.type });
-    const canShare =
-      typeof navigator.share === "function" &&
-      typeof navigator.canShare === "function" &&
-      navigator.canShare({ files: [file] });
-    // On iOS the share sheet is the only reliable "save to Photos" or "save to
-    // Files"; in an embedded browser, sometimes the only way out of the app.
-    if (canShare && (esIOS() || entornoSinFlujo())) {
-      navigator.share({ files: [file], title: d.name }).catch(() => {
-        // Cancelling the sheet is not a failure; the direct link below remains.
-      });
-      return;
-    }
-    const a = document.createElement("a");
-    a.href = d.url;
-    a.download = d.name;
-    a.click();
-  }
-
-  /**
-   * The encrypted path: fetch the bundle, open it HERE, hand over the plain file.
-   * Any tampering with the bundle trips the authentication and is reported;
-   * a half file is never delivered.
-   */
-  async function downloadEncrypted() {
-    if (!key) return;
-    setDownloading(true);
-    setFailure(null);
-    setProgress(null);
-
-    // The good path: decrypt to disk through the service worker, no memory.
-    // If it fails before the first byte, fall back to memory: the bundle is
-    // intact and no half download was born.
-    if (descargaEnFlujoDisponible()) {
-      try {
-        const { nombre } = await descargarEnFlujo(id, key, (done, total) => setProgress({ done, total }));
-        setDecryptedName(nombre);
-        setDownloading(false);
-        setProgress(null);
-        return;
-      } catch (error) {
-        setProgress(null);
-        if (error instanceof Error && error.message === "cancelled") {
-          setDownloading(false);
-          return;
-        }
-        if (error instanceof FalloFlujo && error.antesDelPrimerByte) {
-          if (error.estado) {
-            await explain(error.estado);
-            setDownloading(false);
-            return;
-          }
-          // No bytes out: trying in memory is safe. Continue below.
-        } else {
-          setFailure({key: error instanceof TypeError ? "downloadNetwork" : "downloadStopped"});
-          setDownloading(false);
-          return;
-        }
-      }
-    }
-
-    let received = false;
-    try {
-      const res = await fetch(`/api/download/${id}`);
-      if (!res.ok) {
-        await explain(res.status);
-        return;
-      }
-      const bundle = resilientBody(res, `/api/download/${id}`);
-      received = true;
-      const opened = await abrirFlujo(key, bundle);
-      if (!opened) throw new Error("format");
-      const blob = await verifiedBlob(opened.datos, opened.cabecera.mimeType, done => {
-        setProgress({ done, total: opened.cabecera.size });
-      });
-      const d: Decrypted = {
-        blob,
-        url: URL.createObjectURL(blob),
-        name: opened.cabecera.name,
-        type: opened.cabecera.mimeType,
-      };
-      setReady(d);
-      setDecryptedName(d.name);
-      // Where a blob download just works, let it go; where it does not (iOS,
-      // embedded browsers), the save button does the rest.
-      if (!esIOS() && !entornoSinFlujo()) save(d);
-    } catch (error) {
-      setFailure({key: received && !(error instanceof TypeError) ? "decryptError" : "downloadNetwork"});
-    } finally {
-      setProgress(null);
-      setDownloading(false);
-    }
-  }
-
-  // ── Render ──────────────────────────────────────────────────────────
-
-  if (state.status === "loading") {
-    return (
-      <>
-        <Header />
-        <main className="container-sm dl pb-safe" aria-busy="true">
-          <div className="dl-hero">
-            <Skeleton style={{ width: 76, height: 76, borderRadius: 22 }} />
-            <Skeleton style={{ width: "70%", height: 28 }} />
-            <Skeleton style={{ width: "40%", height: 16 }} />
-          </div>
-          <Skeleton style={{ height: 150, borderRadius: 16 }} />
-          <Skeleton style={{ height: 50, borderRadius: 14 }} />
-        </main>
-      </>
-    );
-  }
-
-  if (state.status === "error") {
-    const { reason } = state;
-    return (
-      <>
-        <Header />
-        <main className="container-sm dl pb-safe">
-          <div className="card state rise">
-            <FileIcon kind="file" size="lg" />
-            <h1>{t(reason === "exhausted" ? "usedUp" : reason === "expired" ? "gone" : "missing")}</h1>
-            <p>{t(reason ? "goneHint" : state.error === "Could not load the file information" ? "offline" : "missingHint")}</p>
-            <span className="badge" data-tone="danger">
-              <Flame aria-hidden />
-              {t(reason === "exhausted" ? "limit" : reason === "expired" ? "expired" : "notFound")}
-            </span>
-            <LinkButton href="/" variant="outline">
-              {t("home")}
-            </LinkButton>
-          </div>
-        </main>
-      </>
-    );
-  }
-
-  const file = state.info;
-  const expired = file.expiresAt <= now;
-  const realName = decryptedName ?? header?.name ?? keyringName;
-  const shownName = encrypted ? (realName ?? t("encryptedFile")) : file.originalName;
-  const shownType = encrypted ? (header?.mimeType ?? "") : file.mimeType;
-  const shownSize = encrypted ? (header?.size ?? file.size) : file.size;
-  const inMemory = encrypted && Boolean(key) && !descargaEnFlujoDisponible();
-  const sharePath = `/d/${id}${encrypted && fragment ? fragment : ""}`;
-  const kind = encrypted && !realName ? "encrypted" : fileKind(shownType, shownName);
-  const downloadsLeft = file.maxDownloads > 0 ? file.maxDownloads - file.downloadCount : null;
-
+    const change = () => setFragment(window.location.hash);
+    window.addEventListener("hashchange", change);
+    return () => window.removeEventListener("hashchange", change);
+  }, []);
   return (
     <>
       <Header />
-      <main className="container-sm dl pb-safe">
-        <div className="dl-hero rise">
-          <FileIcon kind={kind} size="lg" />
-          <h1 title={shownName}>{shownName}</h1>
-          <div className="sub">
-            {encrypted && (
-              <span className="badge" data-tone="ice">
-                <Lock aria-hidden />
-                {t("encryption")}
-              </span>
-            )}
-            <span className="size">{formatBytes(shownSize)}</span>
-            {file.uploadedBy && <span>{t("from",{name:file.uploadedBy})}</span>}
-          </div>
-          {encrypted && (
-            <p className="dl-fine">
-              {t("senderNote")}
-            </p>
-          )}
-        </div>
-
-        {/* Preview: look before downloading several GB. Served with ?inline=1,
-            which spends no downloads and only allows types that cannot run
-            scripts in this origin. Encrypted files preview after decrypting. */}
-        {!expired && !encrypted && isMedia(file.mimeType, "video") && (
-          <video controls preload="metadata" playsInline className="preview" src={`/api/download/${id}?inline=1`} />
-        )}
-        {!expired && !encrypted && isMedia(file.mimeType, "audio") && (
-          <audio controls className="preview" src={`/api/download/${id}?inline=1`} />
-        )}
-        {!expired && !encrypted && isMedia(file.mimeType, "image") && (
-          <img src={`/api/download/${id}?inline=1`} alt={file.originalName} className="preview preview-img" />
-        )}
-        {ready && isMedia(ready.type, "image") && <img src={ready.url} alt={ready.name} className="preview preview-img" />}
-        {ready && isMedia(ready.type, "video") && <video controls playsInline className="preview" src={ready.url} />}
-        {ready && isMedia(ready.type, "audio") && <audio controls className="preview" src={ready.url} />}
-
-        <dl className="meta">
+      <div className="recipient">
+        <main className="dl">
+          <Recipient key={fragment} id={id} fragment={fragment} />
+        </main>
+        <footer>
           <div>
-            <dt>{t("type")}</dt>
-            <dd className="mono">{shownType || t("unknown")}</dd>
+            <a href={labs + "/"} target="_blank" rel="noreferrer">
+              <img src="/k-ribbon-v1.svg" alt="" width="21" height="21" />
+              KaiCorp Labs
+            </a>
+            <a href="/">
+              {t("sendFile")}
+              <ArrowUpRight size={16} />
+            </a>
           </div>
-          <div>
-            <dt>
-              <Clock aria-hidden />
-              {t("uploaded")}
-            </dt>
-            <dd>{formatDateTime(file.uploadedAt)}</dd>
-          </div>
-          <div>
-            <dt>
-              <Flame aria-hidden />
-              {t("expires")}
-            </dt>
-            <dd className={expired ? "danger" : "ok"}>{expired ? t("expired") : formatRemaining(file.expiresAt, now)}</dd>
-          </div>
-          <div>
-            <dt>
-              <Download aria-hidden />
-              {t("downloads")}
-            </dt>
-            <dd>{file.maxDownloads > 0 ? `${file.downloadCount} / ${file.maxDownloads}` : t("unlimited")}</dd>
-          </div>
-        </dl>
-
-        {expired ? (
-          <div className="note" data-tone="danger">
-            <p className="note-title">
-              <Flame aria-hidden />
-              {t("gone")}
-            </p>
-            <p>{t("goneHint")}</p>
-          </div>
-        ) : encrypted && !key ? (
-          // The link arrived without its secret half. Say exactly that, and what
-          // whoever sent it has to do: the server cannot restore what it never had.
-          <div className="note" data-tone="warn">
-            <p className="note-title">
-              <KeyRound aria-hidden />
-              {t("missingKey")}
-            </p>
-            <p>{t("keyHint")}</p>
-          </div>
-        ) : encrypted && badKey ? (
-          <div className="note" data-tone="danger">
-            <p className="note-title">
-              <ShieldAlert aria-hidden />
-              {t("badKey")}
-            </p>
-            <p>{t("missingHint")}</p>
-          </div>
-        ) : ready ? (
-          <div>
-            <Button variant="primary" size="lg" block onClick={() => save(ready)}>
-              {esIOS() || entornoSinFlujo() ? <Share2 /> : <Save />}
-              {t("save",{name:ready.name})}
-            </Button>
-            <p className="dl-fine" style={{ marginTop: 10 }}>
-              {t("decrypted")}{" "}
-              <a href={ready.url} download={ready.name} style={{ textDecoration: "underline" }}>
-                {t("open")}
-              </a>
-            </p>
-          </div>
-        ) : (
-          <div className="dl-actions">
-            <Button variant="primary" size="lg" onClick={encrypted ? downloadEncrypted : downloadPlain} disabled={downloading}>
-              {downloading ? <Loader className="spin" /> : <Download />}
-              {t(downloading ? (encrypted ? "decrypting" : "starting") : "download")}
-            </Button>
-            {/* Forward the link without going back to the dashboard. With
-                encryption the fragment travels in what is shared: without it
-                the link opens nothing. */}
-            <ShareButton path={sharePath} title={shownName} size="icon-lg" variant="secondary" />
-            <QrButton path={sharePath} filename={shownName} size="icon-lg" variant="secondary" />
-          </div>
-        )}
-
-        {downloading && encrypted && (
-          <div className="card dl-progress">
-            <div className="dl-progress-row">
-              <Lock size={14} aria-hidden style={{ color: "var(--ice-text)" }} />
-              <span>{t(progress ? "stream" : "fetching")}</span>
-              {progress && (
-                <span className="num">
-                  {formatBytes(progress.done)} / {formatBytes(progress.total)}
-                </span>
-              )}
-            </div>
-            <Progress
-              value={progress && progress.total > 0 ? (progress.done / progress.total) * 100 : 0}
-              indeterminate={!progress}
-              live
-              tone="ice"
-              label={t("progress")}
-            />
-          </div>
-        )}
-
-        {failure && (
-          <div className="note" data-tone="danger" role="alert">
-            <p>{t(failure.key,{status:failure.status ?? ""})}</p>
-          </div>
-        )}
-
-        {inMemory && !ready && shownSize > MEMORY_WARNING && (
-          <p className="dl-fine">
-            {t("memory")}
-          </p>
-        )}
-
-        {downloadsLeft !== null && !expired && !ready && (
-          <p className="dl-fine">
-            {t("left",{n:downloadsLeft})}
-          </p>
-        )}
-
-        <p className="dl-back">
-          <a href="/">{t("back")}</a>
-        </p>
-      </main>
+        </footer>
+      </div>
     </>
   );
 }

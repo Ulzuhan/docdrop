@@ -117,22 +117,28 @@ export async function fetchGuestInfo(token: string): Promise<GuestInfo | null> {
 
 export type InfoResult =
   | { ok: true; info: PublicFileInfo }
-  | { ok: false; error: string; reason: "expired" | "exhausted" | null };
+  | { ok: false; error: string; status: number; reason: "expired" | "exhausted" | null };
 
 export async function fetchFileInfo(id: string): Promise<InfoResult> {
+  if (!/^[0-9a-f]{12,64}$/.test(id)) return { ok: false, status: 404, error: "File not found", reason: null };
   try {
-    const res = await fetch(`/api/info/${id}`);
+    const res = await fetch(`/api/info/${id}`, {cache: "no-store", redirect: "error"});
     const data = (await res.json().catch(() => ({}))) as Partial<PublicFileInfo> & {
       error?: string;
       reason?: string;
     };
     if (!res.ok) {
       const reason = data.reason === "expired" || data.reason === "exhausted" ? data.reason : null;
-      return { ok: false, error: data.error || "File not found", reason };
+      return { ok: false, error: data.error || "File not found", status: res.status, reason };
+    }
+    if (data.id !== id || typeof data.originalName !== "string" || typeof data.mimeType !== "string" ||
+        !Number.isSafeInteger(data.size) || !Number.isFinite(data.expiresAt) || !Number.isFinite(data.uploadedAt) ||
+        !Number.isSafeInteger(data.downloadCount) || !Number.isSafeInteger(data.maxDownloads)) {
+      return { ok: false, error: "Invalid file information", status: 502, reason: null };
     }
     return { ok: true, info: data as PublicFileInfo };
   } catch {
-    return { ok: false, error: "Could not load the file information", reason: null };
+    return { ok: false, error: "Could not load the file information", status: 0, reason: null };
   }
 }
 

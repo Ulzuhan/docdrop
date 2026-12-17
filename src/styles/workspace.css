@@ -130,7 +130,7 @@ h1,h2,h3 {font-weight:700;letter-spacing:-.045em}
 .queue-head-row {flex-wrap:wrap;gap:7px}
 .queue-head-row strong {font-size:16px;letter-spacing:-.025em}
 .qi {background:var(--bg-3);box-shadow:none}
-.qi,.queue,.gl-item,.gl-list,.gl-items,.gl-form,.linkbox,.note,.qr,.dl,.dl>* {min-width:0}
+.qi,.queue,.gl-item,.gl-list,.gl-items,.gl-form,.linkbox,.note,.qr {min-width:0}
 .qi .linkbox {background:var(--bg-2)}
 .queue-foot .btn {color:var(--text-2)}
 .qi .note {overflow-wrap:anywhere}
@@ -176,11 +176,7 @@ h1,h2,h3 {font-weight:700;letter-spacing:-.045em}
 .empty svg {flex:none}
 .empty h3 {color:var(--text);margin-bottom:6px;font-size:18px}
 .empty p {text-wrap:pretty}
-.dl {align-content:start;grid-template-columns:minmax(0,1fr)}
-.dl .btn {max-width:100%;white-space:normal;overflow-wrap:anywhere}
-.dl-hero h1,.guest-head h1,.dialog-panel,.toast-body {overflow-wrap:anywhere}
-.dl-hero h1 {max-width:100%}
-.dl .meta > div {min-width:0;overflow-wrap:anywhere}
+.guest-head h1,.dialog-panel,.toast-body {overflow-wrap:anywhere}
 .guest-live svg {flex:none}
 .intro-hero {display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:center;gap:5%;padding-block:clamp(60px,10vh,135px)}
 .intro-copy h1 {font-size:clamp(2rem,4.6vw,4.1rem);line-height:1.03;letter-spacing:-.07em;text-wrap:initial}
@@ -285,8 +281,6 @@ h1,h2,h3 {font-weight:700;letter-spacing:-.045em}
   .queue-head-row .num {margin:0}
   .intro-art .transfer-art {height:154px}
   .intro-art {padding-block:24px 30px;gap:18px}
-  .dl-actions {flex-wrap:wrap}
-  .dl-actions .btn-lg {padding:0 10px;min-width:125px}
   .gl-form,.gl-list,.gl-items,.gl-item,.queue,.note {grid-template-columns:minmax(0,1fr)}
 }
 @media(max-width:400px) {

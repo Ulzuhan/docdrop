@@ -35,8 +35,9 @@ export function choose(code:string) {
   if (!valid(code)) return;
   language=code;
   persist();
-  // Never navigate away from an upload or change file/guest URLs.
-  if (location.pathname==="/") {
+  // Keep capability URLs and fragments intact. An explicit language in a
+  // shared URL must not undo a later selection on reload.
+  if (location.pathname==="/" || (location.pathname.startsWith("/d/") && new URLSearchParams(location.search).has("lang"))) {
     const url=new URL(location.href);
     url.searchParams.set("lang",code);
     history.replaceState(history.state,"",url);

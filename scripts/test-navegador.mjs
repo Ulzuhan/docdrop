@@ -267,13 +267,39 @@ try {
   const erroresReceptor = [];
   receptor.on("console", (m) => { if (m.type() === "error" && !esRuido(m.text())) erroresReceptor.push(m.text()); });
   receptor.on("pageerror", (e) => erroresReceptor.push(String(e)));
+  const consultas = [];
+  receptor.on("request", req => {
+    const u = new URL(req.url());
+    if (u.pathname.startsWith("/api/")) consultas.push(u.pathname + u.search);
+  });
+  await receptor.goto(BASE + enlace.split("#")[0], { waitUntil: "networkidle" });
+  check("un enlace sin clave avisa sin ofrecer la descarga",
+    await receptor.locator('.preview[data-reason="incomplete"]').count(), 1);
+  check("el nombre cifrado no aparece si falta la clave",
+    (await receptor.locator("body").innerText()).includes("secreto.bin"), false);
   await receptor.goto(`${BASE}${enlace}`, { waitUntil: "networkidle" });
+  await receptor.locator('.preview[data-reason="secure"]').waitFor();
   check("la página de descarga enseña el nombre real, descifrado en el navegador",
     (await receptor.locator("body").innerText()).includes("secreto.bin"), true);
 
   await cambiarIdioma(receptor, "de");
   check("el selector mantiene el enlace completo con la clave", receptor.url() === BASE + enlace, true);
   await cambiarIdioma(receptor, "en");
+
+  await receptor.getByRole("button", { name: "Share link" }).click();
+  check("el diálogo contiene el enlace completo con la clave",
+    await receptor.locator("dialog input").inputValue() === BASE + enlace, true);
+  await receptor.getByRole("button", {name: "Show QR code"}).click();
+  await receptor.locator("dialog img").waitFor();
+  check("el QR se ha generado localmente",
+    (await receptor.locator("dialog img").getAttribute("src")).startsWith("data:image/png"), true);
+  await receptor.keyboard.press("Escape");
+  await receptor.getByRole("button", {name: "File details"}).click();
+  check("el nombre real se mantiene en los detalles locales",
+    (await receptor.locator("dialog").innerText()).includes("secreto.bin"), true);
+  await receptor.keyboard.press("Escape");
+  check("ver datos, compartir y cambiar idioma no inicia descargas",
+    consultas.filter(ruta => ruta.startsWith("/api/download/")).length, 0);
 
   // Con el worker al mando, ésta es la ruta de descifrado EN FLUJO: el worker
   // tira de la página trozo a trozo y el navegador escribe al disco. Es la que
@@ -290,6 +316,39 @@ try {
   check("el fichero descifrado pesa lo mismo", recuperado.length, contenido.length);
   check("y es byte a byte el original",
     createHash("sha256").update(recuperado).digest("hex"), hashOriginal);
+  const [copia] = await Promise.all([
+    receptor.waitForEvent("download", {timeout: 10000}),
+    receptor.getByRole("link", {name: "Save a copy"}).click(),
+  ]);
+  check("la copia local coincide con el original",
+    createHash("sha256").update(readFileSync(await copia.path())).digest("hex"), hashOriginal);
+  check("guardar la copia sólo requirió una descarga en total",
+    consultas.filter(ruta => ruta.startsWith("/api/download/")).length, 1);
+  check("el nombre y la clave no llegan a las rutas de la API",
+    consultas.some(ruta => ruta.includes("secreto.bin") || ruta.includes(enlace.split("#")[1])), false);
+
+  // El máximo de 30 días de la API supera el plazo de un temporizador web.
+  // Un enlace recién emitido debe seguir activo y ofrecer su vista previa.
+  const notaLarga = await pagina.evaluate(async () => {
+    const r = await fetch("/api/upload", {
+      method: "POST",
+      headers: {"x-filename": "mes.txt", "content-type": "text/plain", "x-ttl-hours": "720", "x-max-downloads": "0"},
+      body: "Un mes\n\n<em>Texto literal</em>",
+    });
+    if (!r.ok) throw new Error("No se creó el enlace de 30 días");
+    return r.json();
+  });
+  await receptor.goto(BASE + notaLarga.downloadUrl, { waitUntil: "networkidle" });
+  check("el enlace de 30 días sigue disponible", await receptor.locator(".dl-actions .btn-primary").isVisible(), true);
+  check("la vista previa trata las etiquetas como texto",
+    (await receptor.locator(".paper").textContent({timeout: 5000})).includes("<em>Texto literal</em>"), true);
+  const usos = await pagina.evaluate(async (id) => {
+    const info = await fetch("/api/info/" + id).then(r => r.json());
+    const borrado = await fetch("/api/files/" + id, {method: "DELETE"});
+    if (!borrado.ok) throw new Error("No se borró la nota");
+    return info.downloadCount;
+  }, notaLarga.id);
+  check("consultar la nota no usa una descarga", usos, 0);
   check("la consola de quien recibe está limpia", erroresReceptor, []);
   await receptor.close();
 

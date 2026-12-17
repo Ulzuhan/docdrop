@@ -67,6 +67,7 @@ desplazamiento.
 | `/api/upload/{id}/complete` | POST | dueño de la subida | 200, 403 (origen), 404, 409 (`missing`), 410 |
 | `/api/download/{id}` | GET | público | 200, 206, 404, 410, 416, 429 |
 | `/api/info/{id}` | GET | público | 200, 404, 410 (`reason`), 429 |
+| `/api/preview/{id}` | GET | público | 200, 404, 410, 415, 422, 429 |
 | `/api/zip` | GET | público | 200, 400, 410, 429 |
 | `/api/files` | GET | sesión | 200, 401 |
 | `/api/files/{id}` | DELETE | dueño | 200, 404, 401 |
@@ -97,7 +98,7 @@ inexistente: estos endpoints no deben servir para averiguar qué hay.
 
 ### Límites de peticiones
 
-`download` 240/min · `info` 120/min · `zip` 30/min · `upload` 30/h ·
+`download` 240/min · `info` 120/min · `preview` 60/min · `zip` 30/min · `upload` 30/h ·
 `upload-init` 30/h · `upload-part` 5000/h · `guest-links` 30/h ·
 `guest-check` 30/15 min. Ventana deslizante; la clave es `acción:ip` y la IP es
 el **último** elemento de `X-Forwarded-For`, o `direct` sin proxy.
@@ -120,6 +121,23 @@ descuido del port: es lo que hace 2.3.1, y las suites lo comprueban. Igual con
   registra continuación.
 - La cuota se reserva bajo candado, se transfiere fuera y se suelta siempre.
 - Plazas, continuaciones y reservas viven en memoria y se pierden al reiniciar.
+
+### Vistas previas de texto y ZIP
+
+`GET /api/preview/{id}` comprueba la disponibilidad del enlace y devuelve JSON
+con `Cache-Control: no-store`. Leer esta ruta no ocupa plaza, no incrementa el
+contador ni habilita una continuación por rango.
+
+- Para texto plano UTF-8 sin límite de descargas, `text` contiene hasta 32 KiB
+  sin partir caracteres y `truncated` indica si queda contenido. Con límite,
+  el lector sólo usa la copia local después de descargar.
+- Para ZIP, `entries` contiene hasta 100 objetos con `name` y `size` en bytes sin
+  comprimir. `total` cuenta los ficheros sin directorios. Sólo se consulta el
+  índice en los últimos 512 KiB del ZIP y se admiten hasta 4096 entradas.
+  No se extrae ningún fichero.
+- La respuesta es 415 para adjuntos cifrados, texto con límite y tipos no
+  admitidos. Un 422 indica que no se pudo leer una vista previa válida.
+  La descarga del original sigue disponible mientras lo permita el enlace.
 
 ## 4. Identidad
 

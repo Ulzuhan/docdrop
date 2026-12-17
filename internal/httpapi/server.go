@@ -112,6 +112,7 @@ func (s *Server) rutas() {
 
 	m.HandleFunc("GET /api/download/{id}", s.descargar)
 	m.HandleFunc("GET /api/info/{id}", s.info)
+	m.HandleFunc("GET /api/preview/{id}", s.vistaPrevia)
 	m.HandleFunc("GET /api/zip", s.zip)
 
 	m.HandleFunc("GET /api/files", s.listarFicheros)
@@ -228,6 +229,7 @@ func (s *Server) csp(nonce string) string {
 		"style-src 'self' 'unsafe-inline'",
 		// `blob:` es para las previsualizaciones de lo que se va a subir.
 		"img-src 'self' data: blob:",
+		"media-src 'self' blob:",
 		"font-src 'self'",
 		"connect-src 'self'" + idp + extraConnect + " https://cloudflareinsights.com",
 		"form-action 'self'" + idp,

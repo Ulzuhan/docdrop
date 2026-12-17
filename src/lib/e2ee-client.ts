@@ -23,12 +23,11 @@
  * funcionando porque borrar no necesita clave.
  */
 
-import { resilientBody } from "./download-stream";
+import type { DownloadControl } from "./download-stream";
 import {
   type CabeceraE2EE,
   ETIQUETA,
   TROZO_CLARO,
-  abrirFlujo,
   cifrarCabecera,
   cifrarTrozo,
   claveAFragmento,
@@ -153,116 +152,87 @@ export function descargaEnFlujoDisponible(): boolean {
     !entornoSinFlujo();
 }
 
-/**
- * Cómo falló el camino en flujo. `antesDelPrimerByte` es lo que decide si se
- * puede reintentar en memoria sin riesgo: no ha nacido ninguna descarga.
- */
-export class FalloFlujo extends Error {
-  constructor(message: string, public readonly antesDelPrimerByte: boolean, public readonly estado?: number) {
-    super(message);
-  }
-}
-
-/** El worker tiene que contestar; si no lo hace, la página no espera para siempre. */
-const ESPERA_WORKER = 8_000;
-
-/**
- * Descifra un bulto de cualquier tamaño directamente hacia el disco.
- *
- * El truco es convertir un stream de la página en una descarga nativa: se
- * anuncia al service worker una URL de un solo uso con el nombre y el tamaño en
- * claro, un iframe oculto la navega —el navegador arranca su descarga, con su
- * barra de progreso— y el worker TIRA de esta página trozo a trozo ({pide} →
- * {bytes}), que es la contrapresión: nunca hay más de un trozo descifrado en
- * vuelo, dé igual lo rápida que sea la red o lo lento que sea el disco.
- *
- * La cabecera se verifica antes de arrancar nada: un enlace con la clave mal no
- * llega a crear ninguna descarga. Un trozo manipulado a mitad corta el stream y
- * el navegador marca la descarga como fallida — nunca queda un fichero a medias
- * con pinta de entero.
- */
+/** The worker receives the already opened stream. If it never asks for a
+ * byte, the same stream can still be read in memory without a second GET. */
 export async function descargarEnFlujo(
-  id: string,
-  clave: Uint8Array,
-  onProgress?: (bytes: number, total: number) => void
-): Promise<{ nombre: string }> {
+  cabecera: CabeceraE2EE,
+  datos: ReadableStream<Uint8Array>,
+  control: DownloadControl,
+  onChunk: (value: Uint8Array) => void
+): Promise<boolean> {
   const controlador = navigator.serviceWorker?.controller;
-  if (!controlador) throw new FalloFlujo("no service worker", true);
-
-  const res = await fetch(`/api/download/${id}`);
-  if (!res.ok || !res.body) throw new FalloFlujo(`download ${res.status}`, true, res.status);
-  const abierto = await abrirFlujo(clave, resilientBody(res, `/api/download/${id}`));
-  if (!abierto) throw new FalloFlujo("formato", true);
-  const { cabecera, datos } = abierto;
-
+  if (!controlador) return false;
   const token = globalThis.crypto.randomUUID();
   const canal = new MessageChannel();
+  let lector: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let plazo: ReturnType<typeof setTimeout>;
+  let iframe: HTMLIFrameElement | undefined;
 
-  const lector = datos.getReader();
-  let servido = 0;
-  let terminar: (v: { nombre: string }) => void;
-  let fallar: (e: unknown) => void;
-  const hecho = new Promise<{ nombre: string }>((res2, rej2) => {
-    terminar = res2;
-    fallar = rej2;
-  });
-
-  // Dos plazos: que el worker diga «listo», y que el navegador empiece a
-  // tirar. Si cualquiera vence antes del primer byte, el bulto sigue intacto
-  // en la respuesta y la página puede descifrarlo en memoria.
-  let plazo = setTimeout(() => {
-    void lector.cancel().catch(() => {});
-    fallar(new FalloFlujo("sw-timeout", servido === 0));
-  }, ESPERA_WORKER);
-
-  canal.port1.onmessage = async (event) => {
-    const m = event.data as { tipo: string };
-    if (m.tipo === "listo") {
-      // El worker ya conoce el token: ahora sí puede nacer la descarga.
-      const iframe = document.createElement("iframe");
-      iframe.hidden = true;
-      iframe.src = `/descarga-local/${token}`;
-      document.body.appendChild(iframe);
-      setTimeout(() => iframe.remove(), 60_000);
-      clearTimeout(plazo);
-      plazo = setTimeout(() => {
-        void lector.cancel().catch(() => {});
-        fallar(new FalloFlujo("sw-timeout", servido === 0));
-      }, ESPERA_WORKER);
-      return;
-    }
-    if (m.tipo === "pide") {
-      clearTimeout(plazo);
-      try {
-        const { value, done } = await lector.read();
-        if (done) {
-          canal.port1.postMessage({ tipo: "fin" });
-          terminar({ nombre: cabecera.name });
-          return;
+  const hecho = new Promise<boolean>((resolve, reject) => {
+    const esperar = () => setTimeout(() => resolve(false), 8_000);
+    plazo = esperar();
+    canal.port1.onmessage = async (event) => {
+      const m = event.data as { tipo: string };
+      if (m.tipo === "listo") {
+        iframe = document.createElement("iframe");
+        iframe.hidden = true;
+        iframe.src = `/descarga-local/${token}`;
+        document.body.appendChild(iframe);
+        clearTimeout(plazo);
+        plazo = esperar();
+      } else if (m.tipo === "pide") {
+        clearTimeout(plazo);
+        lector ??= datos.getReader();
+        try {
+          const { value, done } = await lector.read();
+          await control.wait();
+          if (done) {
+            canal.port1.postMessage({ tipo: "fin" });
+            resolve(true);
+            return;
+          }
+          onChunk(value);
+          // A network chunk may be a view into a larger buffer.
+          const bytes = value.byteOffset === 0 && value.byteLength === value.buffer.byteLength
+            ? value.buffer : value.slice().buffer;
+          canal.port1.postMessage({ tipo: "bytes", bytes }, [bytes]);
+        } catch (error) {
+          reject(error);
         }
-        servido += value.length;
-        onProgress?.(servido, cabecera.size);
-        // Transferido, no copiado: el trozo cambia de manos sin duplicarse.
-        canal.port1.postMessage({ tipo: "bytes", bytes: value.buffer }, [value.buffer]);
-      } catch (error) {
-        canal.port1.postMessage({ tipo: "error", motivo: "decrypt failed" });
-        fallar(error instanceof TypeError ? error : new FalloFlujo("decrypt failed", false));
+      } else if (m.tipo === "cancelado") {
+        control.cancel();
       }
-      return;
-    }
-    if (m.tipo === "cancelado") {
-      clearTimeout(plazo);
-      void lector.cancel().catch(() => {});
-      fallar(new Error("cancelled"));
-    }
+    };
+    controlador.postMessage(
+      { tipo: "docdrop-descarga", token, nombre: cabecera.name, tamano: cabecera.size },
+      [canal.port2]
+    );
+  });
+  const cancelar = () => {
+    canal.port1.postMessage({ tipo: "error", motivo: "cancelled" });
+    void lector?.cancel().catch(() => {});
+    // Release a handshake that has not yet reached the first pull.
+    if (!lector) iframe?.remove();
   };
-
-  controlador.postMessage(
-    { tipo: "docdrop-descarga", token, nombre: cabecera.name, tamano: cabecera.size },
-    [canal.port2]
-  );
-
-  return hecho;
+  let rechazar!: () => void;
+  const cancelado = new Promise<never>((_, reject) => {
+    rechazar = () => reject(control.signal.reason);
+  });
+  control.signal.addEventListener("abort", rechazar, { once: true });
+  try {
+    control.signal.throwIfAborted();
+    const completado = await Promise.race([hecho, cancelado]);
+    if (!completado) cancelar();
+    return completado;
+  } catch (error) {
+    cancelar();
+    throw error;
+  } finally {
+    clearTimeout(plazo!);
+    control.signal.removeEventListener("abort", rechazar);
+    canal.port1.close();
+    if (iframe) setTimeout(() => iframe?.remove(), 1_000);
+  }
 }
 
 // ─── El llavero local ───────────────────────────────────────────────────────
