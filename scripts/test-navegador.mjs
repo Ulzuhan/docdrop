@@ -195,6 +195,9 @@ try {
   await pagina.waitForSelector('section[aria-label="Upload files"]', { timeout: 15000 });
   check("el panel aparece tras el login", await pagina.locator('section[aria-label="Upload files"]').isVisible(), true);
 
+  check("los controles de navegación y búsqueda están alineados",
+    await pagina.evaluate(() => [".side .nav-item", ".kn .search", ".split button", ".title"]
+      .every(q => getComputedStyle(document.querySelector(q)).display.includes("flex"))), true);
   // El service worker: toma el control en la carga siguiente a su registro, y
   // es lo que decide si la descarga cifrada va en flujo hacia el disco o entera
   // por memoria. Sin esperar a que controle, el recorrido probaría siempre el
@@ -203,6 +206,30 @@ try {
   await pagina.reload({ waitUntil: "networkidle" });
   const controlado = await pagina.evaluate(() => Boolean(navigator.serviceWorker.controller));
   check("el service worker registrado toma el control", controlado, true);
+  // Dos envíos del menú Compartir pueden llegar casi a la vez. El panel
+  // debe revisar cada uno por separado y consumir su copia local una vez.
+  const entregas = await pagina.evaluate(async () => {
+    const compartir = async nombre => {
+      const data = new FormData();
+      data.set("file", new File(["demo"], nombre, { type: "text/plain" }));
+      const r = await fetch("/share", { method:"POST", body:data });
+      return new URL(r.url).searchParams.get("shared");
+    };
+    return Promise.all(["uno.txt","dós.txt"].map(compartir));
+  });
+  check("cada entrega del sistema operativo tiene su propio identificador local",
+    new Set(entregas).size === 2 && entregas.every(id => /^[0-9a-f]{32}$/.test(id)),true);
+  for (const [i, id] of entregas.entries()) {
+    await pagina.goto(BASE + "/?shared=" + id);
+    await pagina.locator("dialog.setup .personal-files").waitFor({timeout:10000});
+    check("revisión del archivo compartido " + i,
+      (await pagina.locator("dialog.setup .personal-files").innerText()).includes(["uno.txt","dós.txt"][i]),true);
+    await pagina.keyboard.press("Escape");
+  }
+  check("no se ha enviado nada sin confirmación",
+    await pagina.evaluate(async () => (await (await fetch("/api/files")).json()).files.length),0);
+  check("se retiraron las copias locales al revisar los archivos",
+    await pagina.evaluate(async () => (await (await caches.open("docdrop-share")).keys()).length),0);
   // El correo vive dentro del menú de cuenta, que hay que abrir pulsándolo.
   await pagina.locator('button[aria-haspopup="menu"]').first().click();
   const menu = pagina.locator('[role="menu"]').first();
@@ -214,21 +241,25 @@ try {
   await pagina.keyboard.press("Escape");
 
   // El idioma cambia la interfaz sin perder las opciones del próximo envío.
-  await pagina.locator('.opts [role=radio]').nth(1).click();
+  await pagina.locator('.drop-settings').click();
+  await pagina.locator('dialog.setup [data-pick="6"]').click();
+  await pagina.locator('dialog.setup [data-submit]').click();
   await pagina.setViewportSize({ width: 360, height: 790 });
   for (const [idioma, titulo] of Object.entries({
-    es: "Enviar archivos", fr: "Envoyer des fichiers", de: "Dateien senden", en: "Share files",
+    es: "Mis archivos", fr: "Mes fichiers", de: "Meine Dateien", en: "My files",
   })) {
     await cambiarIdioma(pagina, idioma);
     check("título del panel en " + idioma, await pagina.locator("main h1").innerText(), titulo);
     check("el panel cabe en móvil en " + idioma,
       await pagina.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await pagina.locator('.drop-settings').click();
     check("la caducidad elegida se conserva en " + idioma,
-      await pagina.locator('.opts [role=radio]').nth(1).getAttribute("aria-checked"), "true");
+      await pagina.locator('dialog.setup [data-pick="6"]').getAttribute("aria-pressed"), "true");
+    await pagina.keyboard.press("Escape");
   }
-  await pagina.locator(".tools > button").click();
+  await pagina.locator("[data-request]:visible").first().click();
   check("la explicación del enlace de invitado se ve en móvil",
-    await pagina.locator("dialog[open] .dialog-head p").isVisible(), true);
+    await pagina.locator("dialog[open] .panel-body > p").first().isVisible(), true);
   await pagina.keyboard.press("Escape");
   await pagina.setViewportSize({ width: 1280, height: 840 });
 
@@ -236,17 +267,25 @@ try {
   console.log("\nSubir con cifrado y recuperar el fichero");
   const contenido = randomBytes(64 * 1024);
   const hashOriginal = createHash("sha256").update(contenido).digest("hex");
-  await pagina.locator('section[aria-label="Upload files"] input[type=file]').first()
+  await pagina.locator('input[type=file]').first()
     .setInputFiles({ name: "secreto.bin", mimeType: "application/octet-stream", buffer: contenido });
 
+  await pagina.locator('dialog.setup [data-submit]').click();
+  await pagina.locator('[data-complete]').first().waitFor();
+  await pagina.locator('.side [data-nav=all]').click();
   // La fila del fichero aparece cuando la subida termina.
-  const fila = pagina.locator("li[data-file-id]").first();
+  const fila = pagina.locator("article[data-file-id]").first();
   await fila.waitFor({ timeout: 30000 });
   check("el fichero aparece en el panel", await fila.isVisible(), true);
-  check("y se marca como cifrado", (await fila.innerText()).includes("Encrypted file") || (await fila.innerText()).includes("secreto.bin"), true);
+  await fila.locator(".filename b").waitFor();
+  check("el nombre real sólo se muestra en este navegador", await fila.locator(".filename b").textContent(), "secreto.bin");
+  check("y se marca como cifrado", await fila.locator('.filename [aria-label="Encrypted"]').isVisible(), true);
 
   // El enlace lleva la clave en el fragmento: es la mitad que el servidor no ve.
-  const enlace = await fila.locator('a[href^="/d/"]').first().getAttribute("href");
+  await fila.locator(".entry-open").click();
+  const href = await pagina.locator("dialog a[data-open]").getAttribute("href");
+  const enlace = href?.slice(BASE.length);
+  await pagina.keyboard.press("Escape");
   nota("enlace de descarga", enlace ? enlace.replace(/#.*/, "#<clave>") : "(ninguno)");
   check("el enlace lleva la clave en el fragmento", Boolean(enlace && enlace.includes("#")), true);
 
@@ -354,13 +393,12 @@ try {
 
   // ── El enlace de invitado ─────────────────────────────────────────
   console.log("\nEl enlace de invitado");
-  const creado = await pagina.evaluate(async () => {
-    const r = await fetch("/api/guest-links", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ttlHours: 24, label: "Recorrido" }),
-    });
-    return r.ok ? (await r.json()).link.token : null;
-  });
+  await pagina.locator("[data-request]:visible").first().click();
+  await pagina.locator("dialog input[data-name]").fill("Recorrido");
+  await pagina.locator("dialog [data-create]").click();
+  const solicitud = await pagina.locator("dialog .link-value").inputValue();
+  const creado = new URL(solicitud).pathname.split("/").at(-1);
+  await pagina.keyboard.press("Escape");
   check("se acuña desde el panel", typeof creado === "string" && creado.length === 32, true);
 
   const invitado = await contexto.newPage();
@@ -401,20 +439,24 @@ try {
   console.log("\nBorrar y salir");
   // Hay dos: el que subió la cuenta y el que entró por el enlace de invitado,
   // que es de quien lo repartió. Se borran los dos, uno a uno.
-  const antes = await pagina.locator("li[data-file-id]").count();
+  const antes = await pagina.locator("article[data-file-id]").count();
   check("el panel tiene lo propio y lo que entró por el enlace", antes, 2);
   for (let quedan = antes; quedan > 0; quedan--) {
-    await pagina.locator('button[aria-label^="Delete"]').first().click();
+    await pagina.locator('article[data-file-id] .dots').first().click();
+    await pagina.locator('[data-op="delete"]').click();
     // Borrar pide confirmación: se pulsa lo mismo que pulsaría una persona.
-    await pagina.locator('dialog[open] button[data-action="confirm-delete"]').click();
+    await pagina.locator('dialog[open] button[data-confirm]').click();
+    const borrado = pagina.waitForResponse(r=>r.request().method()==="DELETE"&&r.url().startsWith(BASE+"/api/files/"));
+    await pagina.locator('.delete-toast button').last().click();
+    check("el propietario elimina su fichero", (await borrado).status(), 200);
     await pagina.waitForFunction(
-      (n) => document.querySelectorAll("li[data-file-id]").length === n,
+      (n) => document.querySelectorAll("article[data-file-id]").length === n,
       quedan - 1,
       { timeout: 15000 }
     );
   }
   check("y los ficheros desaparecen al borrarlos",
-    await pagina.locator("li[data-file-id]").count(), 0);
+    await pagina.locator("article[data-file-id]").count(), 0);
 
   // Congelar las dos primeras subidas deja la tercera a la espera, sin
   // depender de la velocidad del disco ni del tamaño de los archivos.
@@ -428,23 +470,46 @@ try {
     await ruta.continue();
   });
   try {
-    await pagina.locator(".dz input[type=file]").first().setInputFiles(
+    await pagina.locator("input[type=file]").first().setInputFiles(
       ["uno", "dos", "tres"].map(name => ({ name: name + ".txt", mimeType: "text/plain", buffer: randomBytes(128) }))
     );
-    await pagina.locator('.qi[data-state="uploading"]').nth(1).waitFor();
-    await pagina.locator('.qi[data-state="pending"] button').click();
+    await pagina.locator('dialog.setup [data-submit]').click();
+    await pagina.locator('.job[data-state="uploading"]').nth(1).waitFor();
+    await pagina.locator('.job[data-state="pending"] button').click();
     await cambiarIdioma(pagina, "fr");
     check("la cancelación sobrevive al cambio de idioma",
-      await pagina.locator('.qi[data-state="cancelled"]').count(), 1);
+      await pagina.locator('.job[data-state="cancelled"]').count(), 1);
   } finally {
     pausa.resolve();
   }
-  await pagina.locator('.qi[data-state="done"]').nth(1).waitFor();
+  await pagina.locator('[data-complete]').nth(1).waitFor();
   check("no se inicia el envío cancelado", iniciadas, 2);
-  await pagina.locator('.qi[data-state="cancelled"] button').first().click();
-  await pagina.locator('.qi[data-state="done"]').nth(2).waitFor();
+  await pagina.locator('.job[data-state="cancelled"] button').first().click();
+  await pagina.locator('[data-complete]').nth(2).waitFor();
   check("el reintento lo envía una sola vez", iniciadas, 3);
   await pagina.unroute(inicio);
+  await pagina.locator('[data-batch]').click();
+  await pagina.locator('dialog [data-create]').click();
+  const grupo = new URL(await pagina.locator('dialog .link-value').inputValue());
+  check("un enlace de grupo lleva tres claves locales",grupo.hash.slice(1).split(".").filter(k=>k.length===43).length,3);
+  const otra = await navegador.newContext({ignoreHTTPSErrors:true});
+  const compartido = await otra.newPage();
+  await compartido.goto(grupo.href);
+  await compartido.locator(".bundle-files li a").nth(2).waitFor();
+  check("quien no tiene cuenta abre los tres ficheros",await compartido.locator(".bundle-files li a").count(),3);
+  check("el grupo cifrado no ofrece el ZIP del servidor",await compartido.locator(".bundle-download").count(),0);
+  const hijo = await compartido.locator(".bundle-files li a").first().getAttribute('href');
+  await compartido.goto(hijo);
+  await compartido.locator('.preview[data-reason="secure"]').waitFor();
+  await pagina.locator('dialog [data-revoke]').first().click();
+  await pagina.locator('dialog [data-confirm]').click();
+  await pagina.locator('dialog .link-value').waitFor({state:'detached'});
+  await pagina.keyboard.press("Escape");
+  await compartido.goto(grupo.href);
+  await compartido.locator(".bundle-notice").waitFor();
+  check("revocado el grupo también se cierran sus accesos",
+    await compartido.evaluate(async u=>(await fetch('/api/info/'+new URL(u).pathname.split('/').at(-1))).status,hijo),404);
+  await otra.close();
   await cambiarIdioma(pagina, "en");
 
   // El botón de salir de verdad, no una llamada a la API: es lo que se pulsa.

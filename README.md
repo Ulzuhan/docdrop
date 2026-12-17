@@ -21,14 +21,23 @@ The problem it was built for: passing a 7 GB GoPro video between phones and lapt
   the part of the link the server never receives
 - Preview images, video, audio, PDFs, plain text and ZIP contents
 - Receive files in English, Spanish, French or German, with link sharing and local QR codes
-- Download several files at once as a streamed ZIP
+- Find, filter and star files in a private library with grid and list views
+- Request guest uploads and share a set of files with one revocable link
+- Stream several unencrypted files as a ZIP
 
-![Dashboard: the drop zone, the settings for new uploads, a multi-GB upload in flight with its speed and time left, and the active files with their remaining life](assets/dashboard.png)
+![DocDrop library with upload and file request controls, previews, search, favorites and expiry times](assets/dashboard.png)
 
 <p align="center">
-  <img src="assets/mobile.png" alt="The dashboard on a phone: single column, touch-sized controls" width="49%">
+  <img src="assets/mobile.png" alt="The mobile file library with touch controls and bottom navigation" width="49%">
   <img src="assets/download.png" alt="A shared video on a phone with playback controls, expiry, remaining downloads and a download button" width="49%">
 </p>
+
+These screenshots show a sample account. The photos in the file cards come from
+[Colin Watts](https://unsplash.com/photos/a-mountain-covered-in-clouds-at-sunset-mcni2yVQqd4),
+[Hikerwise.com](https://unsplash.com/photos/a-group-of-trees-that-are-standing-in-the-grass-c4DoA-ZlJrI),
+[Kevin Charit](https://unsplash.com/photos/an-aerial-view-of-a-black-sand-beach--bJcU-UcBh4),
+[Colin Watts](https://unsplash.com/photos/a-view-of-the-ocean-from-the-top-of-a-mountain-2fWZ9jsoIe0)
+and [Thomas Dorgler](https://unsplash.com/photos/aerial-view-of-a-black-sand-beach-with-turquoise-waves-xgpkiIzannA) on Unsplash.
 
 ## Quick start
 
@@ -143,6 +152,36 @@ default, configurable from 1 to 24. Rotating `DOCDROP_SESSION_SECRET` revokes al
 sessions. Configure the provider's logout callback; account removal alone is not
 an immediate revocation mechanism.
 
+## Working with files
+
+- **My files** shows your available files. Press `/` to search by name or filter by
+  type, remaining time, encryption or downloads. Select files to star, copy links,
+  create a group link, download a ZIP or delete them. Deletion has a six-second
+  undo window in the open tab. Once confirmed on the server it removes the file
+  from every link. History shows existing expired and exhausted records for up
+  to seven days after removal. It cannot restore content.
+- **Request files** creates a time-limited guest upload link. Choose a label that
+  guests can see. Open a request to view its available files under **Received**.
+  Closing a request stops new uploads and further requests for guest parts.
+  Already completed files keep their own lifetime. For encrypted uploads, ask the
+  guest for the complete download link. Paste it in **Recover key** to verify the
+  key in this browser without downloading the file or using a download slot.
+- **One link** shares 2 to 32 available files, including a completed upload batch.
+  Each file keeps its expiry and remaining downloads. A group can expire sooner.
+  Its recipient page offers a ZIP when all available files are unencrypted.
+  Revoking a group in **Group links** disables that page and its individual links.
+  Separately shared original links keep working. A downloaded copy cannot be recalled.
+- Edit the expiry and download limit in file details. The maximum lifetime is
+  30 days from upload. Guest files and older files of unknown origin can only
+  have their limits tightened. Changing the limit preserves completed downloads
+  and never reopens an exhausted link. Removing a saved key only affects this
+  browser. Save a complete link elsewhere first.
+
+Files created before the library update stay in **My files**. DocDrop leaves their
+origin unspecified because a display name cannot reliably identify a guest upload.
+A downgrade to 3.5.0 retains files and consumed uses. The older UI cannot serve
+group links or edit library metadata.
+
 ## End-to-end encryption
 
 Files encrypt **in the browser by default**, using AES-256-GCM in 4 MiB chunks.
@@ -222,8 +261,11 @@ leave a seven-day tombstone so a link can explain why it no longer works.
 
 ## PWA
 
-The service worker supports mobile sharing and streaming decrypted downloads; it
-deliberately does not cache an old application shell. HTTPS is required outside
+The service worker supports mobile sharing and streaming decrypted downloads.
+Each incoming share has a separate local copy. Opening the review removes it
+from Cache Storage and lets you choose whether to send it. Unopened shares
+expire after ten minutes and are cleared on the next share or worker activation.
+The service worker leaves the application shell uncached. HTTPS is required outside
 localhost for these browser APIs. Icons and fonts are self-hosted; regenerate icons
 only when the design changes with `node scripts/generate-icons.mjs`.
 

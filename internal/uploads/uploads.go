@@ -404,8 +404,10 @@ func (g *Gestor) Completar(ses *Sesion) (*store.Meta, []int, error) {
 	// dueño (de antes de que lo llevaran) deja el fichero sin dueño: su enlace
 	// funciona, el panel no lo enseña a nadie, la caducidad lo retira.
 	dueno := ses.Owner
+	var guest string
 	if token, es := recortarPrefijo(dueno, "guest:"); es {
 		dueno = g.duenoDeInvitado(token)
+		guest = token
 	}
 	m := &store.Meta{
 		ID:           ses.ID,
@@ -418,6 +420,9 @@ func (g *Gestor) Completar(ses *Sesion) (*store.Meta, []int, error) {
 		UploadedBy:   ses.UploadedBy,
 		Owner:        dueno,
 		Encrypted:    ses.Encrypted,
+	}
+	if err := g.s.SetOrigin(m.ID, guest); err != nil {
+		return nil, nil, err
 	}
 	if err := g.s.EscribirMeta(m); err != nil {
 		return nil, nil, err

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Ulzuhan/docdrop/internal/store"
@@ -48,7 +49,7 @@ type Enlace struct {
 	Label     string `json:"label,omitempty"`
 	CreatedAt int64  `json:"createdAt"`
 	ExpiresAt int64  `json:"expiresAt"`
-	// Informativo, se actualiza a lo que salga (ver Anotar).
+	// Subidas iniciadas (ver Anotar).
 	UploadCount int `json:"uploadCount"`
 	// Quién lo emitió (`user.id`). Es lo que hace que un fichero subido por el
 	// enlace aparezca en el panel de quien lo repartió —y de nadie más— y que
@@ -65,6 +66,7 @@ var reToken = regexp.MustCompile(`^[0-9a-f]{32}$`)
 func TokenValido(t string) bool { return reToken.MatchString(t) }
 
 type Invitados struct {
+	mu    sync.Mutex
 	dir   string
 	ahora func() time.Time
 }
@@ -95,7 +97,7 @@ func (g *Invitados) Leer(token string) *Enlace {
 		return nil
 	}
 	var e Enlace
-	if json.Unmarshal(datos, &e) != nil {
+	if json.Unmarshal(datos, &e) != nil || e.Token != token {
 		return nil
 	}
 	return &e
@@ -113,7 +115,15 @@ func (g *Invitados) escribir(e *Enlace) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(ruta, datos, 0o640)
+	tmp := ruta + ".tmp"
+	if err := os.WriteFile(tmp, datos, 0640); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, ruta); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // ClampTTLEnlace acota las horas de vida del enlace igual que Node.
@@ -123,6 +133,8 @@ func ClampTTLEnlace(v any) int {
 }
 
 func (g *Invitados) Crear(ttlHoras any, etiqueta any, emisor string) (*Enlace, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return nil, err
@@ -150,6 +162,8 @@ func (g *Invitados) Valido(token string) *Enlace {
 		return nil
 	}
 	if e.ExpiresAt < g.ahora().UnixMilli() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
 		if ruta, ok := g.ruta(token); ok {
 			_ = os.Remove(ruta)
 		}
@@ -181,19 +195,18 @@ func (g *Invitados) Revocar(token string) bool {
 	if !ok {
 		return false
 	}
-	_, err := os.Stat(ruta)
-	existia := err == nil
-	_ = os.Remove(ruta)
-	return existia
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return os.Remove(ruta) == nil
 }
 
-// Anotar sube el contador de subidas del enlace. Leer-modificar-escribir a lo
-// que salga: dos subidas a la vez pueden perder un incremento, y está bien —el
-// contador es una pista del panel, no contabilidad—. Serializarlo no compensa
-// un candado.
+// Anotar serializa el contador con Revocar y Limpiar. Una actualización
+// tardía nunca puede volver a crear una invitación que se acaba de cerrar.
 func (g *Invitados) Anotar(token string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	e := g.Leer(token)
-	if e == nil {
+	if e == nil || e.ExpiresAt < g.ahora().UnixMilli() {
 		return
 	}
 	e.UploadCount++
@@ -202,6 +215,8 @@ func (g *Invitados) Anotar(token string) {
 
 // Limpiar retira los enlaces caducados. Devuelve cuántos.
 func (g *Invitados) Limpiar() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	entradas, err := os.ReadDir(g.dir)
 	if err != nil {
 		return 0

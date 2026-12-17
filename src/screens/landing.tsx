@@ -1,3 +1,4 @@
+import { holdIncoming } from "@/lib/incoming";
 import { useEffect } from "react";
 import { Clock3, FileVideo, LogIn, RotateCcw, ShieldCheck, UserPlus } from "lucide-react";
 import { useLocale } from "@/navigation/locale";
@@ -12,6 +13,7 @@ import { clearLandingSessionSuppression, useLandingSession } from "@/lib/use-lan
 export function Landing({ enrollUrl, sessionUrl = null }: { enrollUrl: string | null; sessionUrl?: string | null }) {
   const {text, lang} = useLocale();
   const t = useCopy();
+  useEffect(holdIncoming, []);
   const session = useLandingSession(sessionUrl, SIGN_IN_URL);
   useEffect(() => {
     const url = new URL(location.href);

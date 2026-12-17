@@ -90,6 +90,7 @@ export function GuestPage() {
 
               <div className="card guest-opts">
                 <EncryptionChoice value={encrypt} onChange={setEncrypt} />
+                {(encrypt||items.some(item=>item.result?.encrypted))&&<p className="guest-key-note">{t("guestShare")}</p>}
               </div>
 
               <p className="guest-live">

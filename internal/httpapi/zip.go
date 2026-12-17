@@ -61,12 +61,21 @@ func (s *Server) zip(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, http.StatusBadRequest, "Too many files (max "+strconv.Itoa(maxEntradasZip)+")")
 		return
 	}
-	for _, id := range ids {
-		if !store.IDValido(id) {
+	// Las URL individuales y las de grupo pueden nombrar el mismo fichero.
+	clear(vistos)
+	resolved := ids[:0]
+	for _, link := range ids {
+		id, _ := s.almacen.ResolveLink(link)
+		if id == "" {
 			errorJSON(w, http.StatusBadRequest, "Invalid id")
 			return
 		}
+		if !vistos[id] {
+			vistos[id] = true
+			resolved = append(resolved, id)
+		}
 	}
+	ids = resolved
 	for _, id := range ids {
 		if m := s.almacen.LeerMeta(id); m != nil && m.Encrypted {
 			errorJSON(w, http.StatusBadRequest,

@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -25,6 +27,13 @@ import (
 //	CON SESIÓN /, /api/upload, /api/files, /api/cleanup
 //	           Subir, listar lo propio y purgar necesitan cuenta.
 
+// Consistency hint for dashboards left open across a switch of accounts.
+// Authentication and authorization always come from the existing session.
+func accountMarker(uid string) string {
+	sum := sha256.Sum256([]byte("docdrop:tab:" + uid))
+	return hex.EncodeToString(sum[:16])
+}
+
 // usuarioActual mira la cookie y BUSCA la ficha en disco: una cuenta borrada
 // deja de funcionar en el acto, no cuando caduque su cookie.
 func (s *Server) usuarioActual(r *http.Request) *auth.Usuario {
@@ -36,16 +45,33 @@ func (s *Server) usuarioActual(r *http.Request) *auth.Usuario {
 	if uid == "" {
 		return nil
 	}
+	if expected := r.Header.Get("X-DocDrop-Account"); expected != "" && expected != accountMarker(uid) {
+		return nil
+	}
 	return s.cuentas.PorID(uid)
 }
 
-// exigirSesion escribe el 401 y devuelve false si no hay sesión.
-func (s *Server) exigirSesion(w http.ResponseWriter, r *http.Request) bool {
-	if s.usuarioActual(r) != nil {
-		return true
+// Leer la identidad una sola vez por operación evita una segunda resolución
+// sin usuario si otra pestaña cierra la sesión entre las dos lecturas.
+func (s *Server) exigirSesion(w http.ResponseWriter, r *http.Request) *auth.Usuario {
+	u := s.usuarioActual(r)
+	if u == nil {
+		errorJSON(w, http.StatusUnauthorized, "Unauthorized")
 	}
-	errorJSON(w, http.StatusUnauthorized, "Unauthorized")
-	return false
+	return u
+}
+
+// Si la persona eligió una solicitud, nunca sustituir una invitación cerrada
+// por la cuenta que estuviera abierta en ese navegador.
+func (s *Server) autorDeSubida(w http.ResponseWriter, r *http.Request) (*auth.Usuario, *auth.Enlace) {
+	if r.Header.Get(auth.CabeceraInvitado) != "" {
+		guest := s.invitadoDe(r)
+		if guest == nil {
+			errorJSON(w, http.StatusUnauthorized, "Unauthorized")
+		}
+		return nil, guest
+	}
+	return s.exigirSesion(w, r), nil
 }
 
 // invitadoDe es el enlace de invitado que autoriza esta petición, si vino uno
@@ -59,7 +85,7 @@ func (s *Server) invitadoDe(r *http.Request) *auth.Enlace {
 }
 
 // exigirAccesoSubida autoriza una subida: la sesión del dueño o un token de
-// invitado vivo. Mismo contrato que exigirSesion.
+// invitado vivo. El dueño de la sesión de subida se comprueba aparte.
 func (s *Server) exigirAccesoSubida(w http.ResponseWriter, r *http.Request) bool {
 	if s.usuarioActual(r) != nil || s.invitadoDe(r) != nil {
 		return true

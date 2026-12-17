@@ -17,6 +17,7 @@ type Props = {
   native?: boolean;
   themeOptions?: ReactNode;
   logo?: ReactNode;
+  center?: ReactNode;
   sections?: ReactNode;
   actions?: ReactNode;
   onLanguage?: (code: string) => void;
@@ -25,7 +26,7 @@ type Props = {
 /** All URLs come from the host. The build also renders this component into
  * native HTML for the static site and Account's Go templates. */
 export function Header({current, name, brandHref, brandLabel, languageNote, sprite, text, links, languages,
-  language, entries, sections, actions, native, themeOptions, logo, onLanguage}: Props) {
+  language, entries, center, sections, actions, native, themeOptions, logo, onLanguage}: Props) {
   const icon = (kind: string) =>
     <svg aria-hidden="true" focusable="false" width="18" height="18" className="kn-icon"><use href={sprite+"#"+kind}/></svg>;
   const badge = (slug: string) =>
@@ -61,7 +62,7 @@ export function Header({current, name, brandHref, brandLabel, languageNote, spri
           current==="labs" ? <>KaiCorp <em>Labs</em></> : name}</span>
       </a>
       <div className="kn-mid">
-        {sections}
+        {center}{sections}
         {sections && <details className="kn-local">
           <summary aria-label={text("navigation")}>
             <svg className="kn-icon" aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round">

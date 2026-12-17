@@ -34,7 +34,8 @@ type Store struct {
 	maxTotal int64
 	ahora    func() time.Time
 
-	candados candados
+	candados     candados
+	libraryIndex libraryIndex
 
 	// Cuota: bytes ya prometidos a subidas que todavía están llegando, y caché
 	// del recuento de disco. Ver cuota.go.
@@ -195,6 +196,7 @@ func (s *Store) EscribirMeta(m *Meta) error {
 		os.Remove(tmp)
 		return err
 	}
+	s.libraryIndex.changed.Add(1)
 	return nil
 }
 
@@ -216,6 +218,7 @@ func (s *Store) BorrarEntrada(id string) error {
 		return nil // un id inválido no borra nada, como en Node
 	}
 	err = os.RemoveAll(d)
+	s.libraryIndex.changed.Add(1)
 	s.InvalidarUsado()
 	return err
 }

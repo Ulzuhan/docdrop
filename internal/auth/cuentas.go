@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,6 +44,7 @@ func (u *Usuario) NombreVisible() string {
 }
 
 type Cuentas struct {
+	mu    sync.Mutex
 	dir   string
 	ahora func() time.Time
 }
@@ -62,15 +64,23 @@ func (c *Cuentas) ruta(sub string) string {
 }
 
 func (c *Cuentas) PorSub(sub string) *Usuario {
+	u, _ := c.leer(sub)
+	return u
+}
+
+func (c *Cuentas) leer(sub string) (*Usuario, error) {
 	datos, err := os.ReadFile(c.ruta(sub))
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var u Usuario
-	if json.Unmarshal(datos, &u) != nil {
-		return nil
+	if err := json.Unmarshal(datos, &u); err != nil {
+		return nil, err
 	}
-	return &u
+	if u.ID == "" || u.OidcSub != sub {
+		return nil, os.ErrInvalid
+	}
+	return &u, nil
 }
 
 // PorID recorre el directorio. Es O(n) y a esta escala está bien: meter un
@@ -84,6 +94,9 @@ func (c *Cuentas) PorID(id string) *Usuario {
 		return nil
 	}
 	for _, e := range entradas {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
 		datos, err := os.ReadFile(filepath.Join(c.dir, e.Name()))
 		if err != nil {
 			continue // un fichero ilegible no debe tumbar la búsqueda
@@ -102,8 +115,15 @@ func (c *Cuentas) PorID(id string) *Usuario {
 // Registrar es la persona detrás de una identidad, creada la primera vez que
 // llega y actualizada las siguientes.
 func (c *Cuentas) Registrar(id Identidad) (*Usuario, error) {
+	// Dos callbacks simultáneos deben devolver siempre la misma identidad.
+	// Un error de lectura o un JSON incompleto no son un alta nueva.
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	ahora := c.ahora().UnixMilli()
-	u := c.PorSub(id.Sub)
+	u, err := c.leer(id.Sub)
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
 	if u == nil {
 		nuevo, err := uuid()
 		if err != nil {
@@ -127,7 +147,13 @@ func (c *Cuentas) Registrar(id Identidad) (*Usuario, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(c.ruta(u.OidcSub), datos, 0o640); err != nil {
+	destino := c.ruta(u.OidcSub)
+	tmp := destino + ".tmp"
+	if err := os.WriteFile(tmp, datos, 0o640); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp, destino); err != nil {
+		os.Remove(tmp)
 		return nil, err
 	}
 	return u, nil

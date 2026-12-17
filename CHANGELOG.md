@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Browse sent and received files in a searchable library with favorites,
+  filters, storage usage, transfer progress and recent link history. Use grid
+  or list views in English, Spanish, French or German on desktop and mobile.
+- Create and revoke named upload requests. Review guest uploads and recover
+  encrypted files locally with their complete download links.
+- Share 2–32 files with one expiring link. Keep encryption keys in the link
+  fragment, use independent recipient links and revoke a group without changing
+  original links or copying file contents.
+- Edit expiry and download limits while preserving spent downloads. Confirm
+  deletions, undo pending ones and remove local keys across open tabs.
+- Reuse the file index, skip unchanged library responses, confirm incoming
+  mobile shares separately and protect concurrent sign-ins and older tabs
+  when accounts change. Preserve existing upload checkpoints and file formats.
+
 ## 3.5.0 — 2026-12-17
 
 - Preview shared images, video, audio, PDFs, plain text and ZIP listings.

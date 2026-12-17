@@ -33,11 +33,13 @@ export function Header({
   storage,
   showSwitcher,
   signedIn,
+  center,
   children,
 }: {
   storage?: StorageInfo | null;
   showSwitcher?: boolean;
   signedIn?: boolean;
+  center?: ReactNode;
   children?: ReactNode;
 }) {
   const switcherVisible =
@@ -63,7 +65,7 @@ export function Header({
       <SuiteHeader current="docdrop" name="DocDrop" brandHref="/" sprite="/kc/studio/icons-v1.svg"
         language={lang} languages={languages} onLanguage={choose} text={k=>text(k as Key)}
         links={{labs:labs+"/",account:signedLink,status:destinations.find(d=>d.slug==="statusdrop")!.url+"/?lang="+lang}}
-        entries={entries} actions={<>{storage && <Gauge storage={storage} />}{children ?? (!isSignedIn && signin)}</>}/>
+        entries={entries} center={center} actions={<>{storage && <Gauge storage={storage} />}{children ?? (!isSignedIn && signin)}</>}/>
       {storage && (
         <div className="container gauge-mobile">
           <Gauge storage={storage} />
