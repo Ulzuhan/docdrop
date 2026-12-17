@@ -19,14 +19,15 @@ The problem it was built for: passing a 7 GB GoPro video between phones and lapt
 - Multi-file and whole-folder uploads, chunked and resumable
 - End-to-end encrypted: files are encrypted in the browser and the key travels in
   the part of the link the server never receives
-- Preview video, audio and images before downloading
+- Preview images, video, audio, PDFs, plain text and ZIP contents
+- Receive files in English, Spanish, French or German, with link sharing and local QR codes
 - Download several files at once as a streamed ZIP
 
 ![Dashboard: the drop zone, the settings for new uploads, a multi-GB upload in flight with its speed and time left, and the active files with their remaining life](assets/dashboard.png)
 
 <p align="center">
   <img src="assets/mobile.png" alt="The dashboard on a phone: single column, touch-sized controls" width="49%">
-  <img src="assets/download.png" alt="What the recipient of a link sees: the file, its expiry and download limit, and the download button" width="49%">
+  <img src="assets/download.png" alt="A shared video on a phone with playback controls, expiry, remaining downloads and a download button" width="49%">
 </p>
 
 ## Quick start
@@ -160,8 +161,26 @@ A guest must send the complete link back to the person requesting the upload.
   Encrypted files are excluded from server-side ZIP and preview paths.
 - Size, ownership, expiry and counters remain visible metadata.
 
-[`src/lib/e2ee.ts`](src/lib/e2ee.ts), its client helper and the resumable transport
-were kept intact through the backend cleanup. The server never receives the key.
+The encrypted format is defined in [`src/lib/e2ee.ts`](src/lib/e2ee.ts).
+
+## Receiving a file
+
+Open a share link to see the filename, expiry, remaining uses and download size.
+The share menu can copy the complete link or generate a QR code locally. For an
+encrypted link both include the key. Share them only with intended recipients.
+If a link has expired or is incomplete, the recipient can copy a request for a
+new link and send it themselves.
+
+Previews do not use a download. Unencrypted images up to 48 MiB, supported audio
+and video, and PDFs up to 24 MiB use the inline route. PDF pages render locally
+with a lazy-loaded PDF.js worker. A ZIP preview lists up to 100 files without
+extracting them. Plain text previews show the first 32 KiB of UTF-8 text.
+For a text file with a download limit, the preview waits for a local copy.
+
+Encrypted files have no server preview. For supported formats the recipient can
+preview a verified copy after decryption. The page keeps copies of up to 64 MiB
+in the open tab for replay or another save without using a second download.
+Availability also depends on browser codecs and file contents.
 
 ## Large files and transfer correctness
 
@@ -177,14 +196,17 @@ server only hashes the bytes it already stores, which are ciphertext for
 encrypted uploads. A temporary status error leaves the checkpoint intact.
 If the final response is lost the client checks for an existing file.
 
-During an encrypted download the browser can make up to three range retries
-if the connection breaks. It checks the offset and total before continuing
-the authenticated stream. Closing the tab or exhausting retries can require
-starting a download again.
+For downloads managed by DocDrop, keep the tab open to pause and resume.
+After a network interruption the page can retry up to three times and then
+offer manual resumption in that tab. This requires byte ranges and a valid
+link. The client checks the offset and total before continuing the stream.
+Reloading or closing the tab discards partial download progress. On browsers
+without streaming support the browser's download manager handles unencrypted
+files over 64 MiB.
 
-Transfers stream instead of buffering whole files. Each chunk writes directly to
-its final offset; duplicate writes of the same index are serialized, and completion,
-cancellation and cleanup cannot race a chunk into a published corrupted file.
+Each upload chunk writes directly to its final offset. Duplicate writes of the
+same index are serialized. Completion, cancellation and cleanup cannot race a
+chunk into a published corrupted file.
 
 A download counts only after a complete server-side transfer. In-flight requests
 reserve a slot so concurrent readers cannot exceed the limit. Interrupted transfers

@@ -54,9 +54,9 @@ export function App() {
 
   return (
     <>
-      <div className="canvas" aria-hidden />
+      {data.page !== "download" && <div className="canvas" aria-hidden />}
       {screen}
-      <Footer links={data.footerLinks === "on"} />
+      {data.page !== "download" && <Footer links={data.footerLinks === "on"} />}
       <Toaster />
       <ServiceWorkerRegistration />
     </>
