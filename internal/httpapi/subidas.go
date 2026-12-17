@@ -34,13 +34,9 @@ func (s *Server) subir(w http.ResponseWriter, r *http.Request) {
 	// Subir necesita sesión o un enlace de invitado vivo: expuesto a internet,
 	// un endpoint de subida abierto es alojamiento anónimo gratis y una forma
 	// trivial de llenar el disco.
-	if !s.exigirAccesoSubida(w, r) {
+	cuenta, invitado := s.autorDeSubida(w, r)
+	if cuenta == nil && invitado == nil {
 		return
-	}
-	invitado := s.invitadoDe(r)
-	var cuenta *auth.Usuario
-	if invitado == nil {
-		cuenta = s.usuarioActual(r)
 	}
 
 	if res := s.limites.Permitir("upload:"+IPCliente(r), 30, time.Hour); !res.Permitido {
@@ -172,6 +168,15 @@ func (s *Server) subir(w http.ResponseWriter, r *http.Request) {
 		// le rompe la descarga a quien mintió.
 		Encrypted: r.Header.Get("x-docdrop-encrypted") == "1",
 	}
+	var guest string
+	if invitado != nil {
+		guest = invitado.Token
+	}
+	if err := s.almacen.SetOrigin(id, guest); err != nil {
+		limpiar()
+		errorJSON(w, http.StatusInternalServerError, "Upload failed")
+		return
+	}
 	if err := s.almacen.EscribirMeta(meta); err != nil {
 		limpiar()
 		errorJSON(w, http.StatusInternalServerError, "Upload failed")
@@ -195,10 +200,10 @@ func (s *Server) subir(w http.ResponseWriter, r *http.Request) {
 // El límite por IP se aplica aquí y no por trozo: una subida de 7 GB son
 // cientos de peticiones de trozo, y contarlas todas agotaría el cupo al vuelo.
 func (s *Server) iniciarTroceada(w http.ResponseWriter, r *http.Request) {
-	if !s.exigirAccesoSubida(w, r) {
+	cuenta, invitado := s.autorDeSubida(w, r)
+	if cuenta == nil && invitado == nil {
 		return
 	}
-	invitado := s.invitadoDe(r)
 
 	if res := s.limites.Permitir("upload-init:"+IPCliente(r), 30, time.Hour); !res.Permitido {
 		demasiadas(w, res)
@@ -229,10 +234,6 @@ func (s *Server) iniciarTroceada(w http.ResponseWriter, r *http.Request) {
 	var ttl any = store.Campo(cuerpo, "ttlHours")
 	if invitado != nil {
 		ttl = min(store.ClampTTL(ttl), auth.MaxTTLFicheroInvitadoHoras)
-	}
-	var cuenta *auth.Usuario
-	if invitado == nil {
-		cuenta = s.usuarioActual(r)
 	}
 
 	var sesion *uploads.Sesion
@@ -595,7 +596,9 @@ func (s *Server) duenoDe(cuenta *auth.Usuario, invitado *auth.Enlace) string {
 		return "user:" + cuenta.ID
 	}
 	if invitado != nil {
-		return s.invitados.DuenoDe(invitado.Token)
+		if invitado.CreatedBy != "" {
+			return "user:" + invitado.CreatedBy
+		}
 	}
 	return ""
 }

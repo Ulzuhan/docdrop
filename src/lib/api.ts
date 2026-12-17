@@ -4,6 +4,11 @@
  * for an expected server answer.
  */
 
+// A tab may outlive its account cookie. An optional consistency check,
+// never a credential, keeps it from working against another account.
+const marker = typeof document !== "undefined" && document.getElementById("app")?.dataset.account;
+export const accountHeaders: Record<string, string> = marker ? { "X-DocDrop-Account": marker } : {};
+
 export interface FileInfo {
   id: string;
   originalName: string;
@@ -30,6 +35,7 @@ export interface StorageInfo {
 }
 
 export interface GuestLink {
+  requestId: string;
   token: string;
   label?: string | null;
   createdAt: number;
@@ -42,39 +48,12 @@ export interface GuestInfo {
   expiresAt: number;
 }
 
-export type FilesResult =
-  | { ok: true; files: FileInfo[]; storage: StorageInfo | null }
-  | { ok: false; unauthorized: boolean };
-
-export async function fetchFiles(): Promise<FilesResult> {
-  try {
-    const res = await fetch("/api/files");
-    if (res.status === 401) return { ok: false, unauthorized: true };
-    if (!res.ok) return { ok: false, unauthorized: false };
-    const data = (await res.json()) as { files: FileInfo[]; storage?: StorageInfo };
-    return { ok: true, files: data.files ?? [], storage: data.storage ?? null };
-  } catch {
-    return { ok: false, unauthorized: false };
-  }
-}
-
 export async function deleteFile(id: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/files/${id}`, { method: "DELETE" });
+    const res = await fetch(`/api/files/${id}`, { method: "DELETE", headers: accountHeaders });
     return res.ok;
   } catch {
     return false;
-  }
-}
-
-export async function fetchGuestLinks(): Promise<GuestLink[] | null> {
-  try {
-    const res = await fetch("/api/guest-links");
-    if (!res.ok) return null;
-    const data = (await res.json()) as { links: GuestLink[] };
-    return data.links ?? [];
-  } catch {
-    return null;
   }
 }
 
@@ -85,7 +64,7 @@ export async function createGuestLink(input: {
   try {
     const res = await fetch("/api/guest-links", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...accountHeaders, "Content-Type": "application/json" },
       body: JSON.stringify({ ttlHours: input.ttlHours, label: input.label || undefined }),
     });
     const data = (await res.json().catch(() => ({}))) as { link?: GuestLink; error?: string };
@@ -98,7 +77,7 @@ export async function createGuestLink(input: {
 
 export async function revokeGuestLink(token: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/guest-links/${token}`, { method: "DELETE" });
+    const res = await fetch(`/api/guest-links/${token}`, { method: "DELETE", headers: accountHeaders });
     return res.ok;
   } catch {
     return false;
@@ -120,7 +99,7 @@ export type InfoResult =
   | { ok: false; error: string; status: number; reason: "expired" | "exhausted" | null };
 
 export async function fetchFileInfo(id: string): Promise<InfoResult> {
-  if (!/^[0-9a-f]{12,64}$/.test(id)) return { ok: false, status: 404, error: "File not found", reason: null };
+  if (!/^(?:[0-9a-f]{12,64}|x[0-9a-f]{64})$/.test(id)) return { ok: false, status: 404, error: "File not found", reason: null };
   try {
     const res = await fetch(`/api/info/${id}`, {cache: "no-store", redirect: "error"});
     const data = (await res.json().catch(() => ({}))) as Partial<PublicFileInfo> & {

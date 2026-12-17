@@ -7,7 +7,7 @@
  *     browser to offer installing the app.
  *  2. It picks up files arriving from the system "Share" menu. The manifest declares
  *     /share as the target, the system POSTs the file there, and this worker stores
- *     it briefly and redirects to the page, which picks it up and uploads it.
+ *     it briefly and redirects to the page for review before sending.
  *  3. Convierte un stream de la página en una DESCARGA NATIVA del navegador — la
  *     pieza que permite descifrar ficheros de gigas hacia el disco sin tenerlos
  *     en memoria (kaicorplabs/docs/24, F2). La página descifra trozo a trozo y
@@ -94,32 +94,29 @@ function respuestaDeDescarga(entrada) {
   return new Response(cuerpo, { headers: cabeceras });
 }
 
-self.addEventListener("install", () => {
-  // Activate the new version without waiting for old tabs to close.
-  self.skipWaiting();
+// Let the active worker finish any native downloads in existing tabs.
+self.addEventListener("activate", (event) => {
+  event.waitUntil(Promise.all([self.clients.claim(), expireShares()]));
 });
 
-self.addEventListener("activate", (event) => {
-  event.waitUntil(self.clients.claim());
-});
+async function expireShares() {
+  try {
+    const cache = await caches.open(SHARE_CACHE);
+    for (const req of await cache.keys()) {
+      const pending = await cache.match(req);
+      const expires = Number(pending?.headers.get("X-Shared-Until"));
+      if (expires > 0 && expires <= Date.now()) await cache.delete(req);
+    }
+  } catch { /* no Cache Storage */ }
+}
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
 
   // Incoming file from the system "Share" menu.
   if (event.request.method === "POST" && url.pathname === "/share") {
     event.respondWith(handleShare(event.request));
-    return;
-  }
-
-  // The page asks for the shared file that was stored.
-  if (event.request.method === "GET" && url.pathname === SHARE_KEY) {
-    event.respondWith(
-      caches
-        .open(SHARE_CACHE)
-        .then((cache) => cache.match(SHARE_KEY))
-        .then((hit) => hit || new Response(null, { status: 404 }))
-    );
     return;
   }
 
@@ -141,18 +138,21 @@ async function handleShare(request) {
     const file = formData.get("file");
 
     if (file && typeof file !== "string") {
+      await expireShares();
       const cache = await caches.open(SHARE_CACHE);
+      const id = crypto.randomUUID().replaceAll("-", "");
       await cache.put(
-        SHARE_KEY,
+        SHARE_KEY + "/" + id,
         new Response(file, {
           headers: {
             "Content-Type": file.type || "application/octet-stream",
             // The name travels separately: a Response body does not carry it.
+            "X-Shared-Until": String(Date.now() + 10 * 60 * 1000),
             "X-Shared-Filename": encodeURIComponent(file.name || "shared"),
           },
         })
       );
-      return Response.redirect("/?shared=1", 303);
+      return Response.redirect("/?shared=" + id, 303);
     }
   } catch (error) {
     console.error("[docdrop sw] failed to receive the shared file", error);

@@ -37,15 +37,16 @@ export function choose(code:string) {
   persist();
   // Keep capability URLs and fragments intact. An explicit language in a
   // shared URL must not undo a later selection on reload.
-  if (location.pathname==="/" || (location.pathname.startsWith("/d/") && new URLSearchParams(location.search).has("lang"))) {
+  if (location.pathname==="/" || (/^\/(?:d|s|guest)\//.test(location.pathname) && new URLSearchParams(location.search).has("lang"))) {
     const url=new URL(location.href);
     url.searchParams.set("lang",code);
     history.replaceState(history.state,"",url);
   }
   subscribers.forEach(fn=>fn());
 }
+export function useLang(){return useSyncExternalStore(subscribe,()=>language,()=>"en" as Locale)}
 export function useLocale(){
-  const lang=useSyncExternalStore(subscribe,()=>language,()=>"en" as Locale);
+  const lang=useLang();
   const prefix=lang==="en" ? "" : "/"+lang;
   const labs=(pilot?"http://127.0.0.1:4173":"https://kaicorplabs.com")+prefix;
   const account=pilot?"http://127.0.0.1:4174":"https://account.kaicorplabs.com";

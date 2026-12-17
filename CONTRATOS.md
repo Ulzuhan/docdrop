@@ -15,6 +15,8 @@ digest publicado; ya no se mantiene un backend Node en la rama activa.
 ```text
 <DATA>/<id>/file            contenido (bulto cifrado si es de punta a punta)
 <DATA>/<id>/meta.json       ficha del fichero
+<DATA>/<id>/library.json    origen y favorito del propietario, opcional
+<DATA>/bundles/<prefijo>.json    grupo de enlaces, referencias sin contenido
 <DATA>/<id>/session.json    subida troceada en curso
 <DATA>/<id>/parts/<n>       marcador vacío del trozo n
 <DATA>/users/<sha256(sub)>.json
@@ -29,6 +31,24 @@ digest publicado; ya no se mantiene un backend Node en la rama activa.
   `revocaciones.json`; esta última con permisos `0600`.
 - `users` y `guests` no casan con el formato de id, y por eso los recorridos del
   almacén los ignoran. No se crean directorios nuevos con nombre hexadecimal.
+
+### Biblioteca y grupos
+
+`library.json` se escribe con permisos 0600 mediante un fichero temporal y
+`rename`. Guarda `origin` (`sent` o `received`), `favorite` y, cuando procede,
+`requestId`, los primeros 128 bits del SHA-256 de `docdrop:request:` y el token
+de invitado. La ficha privada omite los campos ausentes. Las entradas anteriores
+se conservan sin deducir su origen a partir de una etiqueta.
+
+`bundles` queda fuera del recorrido de identificadores. Cada JSON 0600 contiene
+el propietario, el enlace de grupo, fechas e identificadores con secretos
+independientes. Un prefijo de 128 bits identifica el grupo en disco. Otros
+128 bits permiten ver la lista. El alias de cada miembro es `x`, el prefijo y
+un secreto propio de 128 bits en hexadecimal. Cada consulta de un alias
+comprueba el grupo, su vigencia y el propietario del fichero. La descarga y
+el ZIP usan el contador original una sola vez por identificador distinto.
+El barrido retira los grupos caducados. La versión 3.5.0 ignora estos datos,
+sin migrar ficheros ni recuperar usos consumidos.
 
 ### `meta.json`
 
@@ -70,21 +90,52 @@ desplazamiento.
 | `/api/preview/{id}` | GET | público | 200, 404, 410, 415, 422, 429 |
 | `/api/zip` | GET | público | 200, 400, 410, 429 |
 | `/api/files` | GET | sesión | 200, 401 |
-| `/api/files/{id}` | DELETE | dueño | 200, 404, 401 |
+| `/api/library` | GET | sesión | 200, 304, 401 |
+| `/api/files/{id}/favorite` | PUT | dueño | 200, 400, 401, 403, 404 |
+| `/api/files/{id}/policy` | PUT | dueño | 200, 400, 401, 403, 404, 409 |
+| `/api/files/{id}` | DELETE | dueño | 200, 401, 403, 404 |
+| `/api/bundles` | GET/POST | sesión | 200 / 201, 400, 401, 403, 404, 409, 429 |
+| `/api/bundles/{key}` | DELETE | dueño | 200, 401, 403, 404 |
+| `/api/s/{key}` | GET | enlace de grupo | 200, 404, 429 |
 | `/api/cleanup` | POST | sesión | 200, 401, 403 |
-| `/api/guest-links` | GET/POST | sesión | 200 / 201, 400, 401, 429 |
-| `/api/guest-links/{token}` | DELETE | emisor | 200, 404, 401 |
+| `/api/guest-links` | GET/POST | sesión | 200 / 201, 400, 401, 403, 429 |
+| `/api/guest-links/{token}` | DELETE | emisor | 200, 401, 403, 404 |
 | `/api/guest/{token}` | GET | público | 200, 404, 429 |
 | `/api/auth/login` | GET | público | 302, 503 |
 | `/api/auth/callback` | GET | público | 302 (relativo) |
 | `/api/auth/logout` | POST | pública, con cookie | 200 (`next`), 403 |
 | `/api/auth/backchannel-logout` | POST | proveedor | 200, 400, 404, 413, 503 |
-| `/`, `/d/{id}`, `/guest/{token}` | GET | páginas | 200 |
+| `/`, `/d/{id}`, `/s/{key}`, `/guest/{token}` | GET | páginas | 200 |
 | `/share` | POST/GET | público | 303 `/?shared=error` / 307 `/` |
 | `/robots.txt`, `/sitemap.xml`, `/manifest.webmanifest` | GET | público | 200 |
 
 Un fichero, una subida o un enlace **ajeno** responde lo mismo que uno
 inexistente: estos endpoints no deben servir para averiguar qué hay.
+
+### Controles de la biblioteca
+
+- `GET /api/library` devuelve `files`, `history` y `storage`. Excluye los
+  ficheros sin dueño o de otra cuenta. El historial conserva la vigencia de las
+  lápidas existentes. El índice en memoria se invalida con las escrituras y
+  sólo sirve para listar. La respuesta privada usa `ETag`, `If-None-Match`
+  y la hora del servidor en `X-DocDrop-Now`. El panel envía la referencia
+  `X-DocDrop-Account` para detectar cambios de cuenta entre pestañas. Una
+  referencia válida nunca sustituye a la cookie.
+- `favorite` recibe el booleano `favorite`. `policy` requiere los enteros
+  `ifExpiresAt`, `ifMaxDownloads`, `ttlHours` y `maxDownloads`. Cero horas
+  conserva la fecha. El límite de cero indica descargas ilimitadas. Una
+  edición simultánea, una descarga en curso o un límite incompatible dan
+  409. El máximo es 30 días desde la subida. Los enlaces recibidos o sin
+  origen acreditado sólo admiten restricciones.
+- `POST /api/bundles` recibe `ids` (de 2 a 32 distintos y disponibles) y
+  `ttlHours` (1 a 720). Hay un máximo de 100 grupos vigentes por cuenta.
+  El manifiesto público mantiene el orden con `null` para elementos que ya
+  no se pueden abrir. El fragmento local conserva un campo por posición
+  separado por puntos y vacío para archivos sin clave. La revocación cierra
+  el grupo y sus alias sin tocar los enlaces originales. Los manifiestos
+  omiten el identificador original, la cuenta y las etiquetas de subida.
+- Las mutaciones de invitaciones, grupos y archivos comprueban el origen.
+  Un token de invitado cerrado no autoriza subir con la cuenta de otra pestaña.
 
 ### Cabeceras
 
@@ -100,7 +151,7 @@ inexistente: estos endpoints no deben servir para averiguar qué hay.
 
 `download` 240/min · `info` 120/min · `preview` 60/min · `zip` 30/min · `upload` 30/h ·
 `upload-init` 30/h · `upload-part` 5000/h · `guest-links` 30/h ·
-`guest-check` 30/15 min. Ventana deslizante; la clave es `acción:ip` y la IP es
+`guest-check` 30/15 min · `bundle` 60/min. La creación de grupos se limita por cuenta a 60/h. Ventana deslizante; la clave es `acción:ip` y la IP es
 el **último** elemento de `X-Forwarded-For`, o `direct` sin proxy.
 
 ### Validación, igual que en JavaScript

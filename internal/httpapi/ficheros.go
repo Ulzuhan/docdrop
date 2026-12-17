@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"sort"
 	"time"
@@ -22,10 +23,11 @@ import (
 func (s *Server) listarFicheros(w http.ResponseWriter, r *http.Request) {
 	// Necesita sesión: este listado enumera TODOS los enlaces activos de quien
 	// pregunta, así que dejarlo público sería publicar sus ficheros.
-	if !s.exigirSesion(w, r) {
+	user := s.exigirSesion(w, r)
+	if user == nil {
 		return
 	}
-	yo := "user:" + s.usuarioActual(r).ID
+	yo := "user:" + user.ID
 	ahora := s.almacen.Ahora()
 	mios := []store.Meta{}
 	for _, m := range s.almacen.ListarMeta() {
@@ -48,28 +50,21 @@ func (s *Server) listarFicheros(w http.ResponseWriter, r *http.Request) {
 
 // DELETE /api/files/{id} — borra un fichero antes de que caduque.
 func (s *Server) borrarFichero(w http.ResponseWriter, r *http.Request) {
-	if !s.exigirSesion(w, r) {
+	user := s.exigirSesion(w, r)
+	if user == nil {
 		return
 	}
 	id := r.PathValue("id")
-	if !store.IDValido(id) {
-		errorJSON(w, http.StatusNotFound, "File not found")
+	if !s.mutacionDelMismoOrigen(r) {
+		errorJSON(w, 403, "Cross-origin request refused")
 		return
 	}
-	m := s.almacen.LeerMeta(id)
-	if m == nil {
-		errorJSON(w, http.StatusNotFound, "File not found")
-		return
-	}
-	// Sólo su dueño borra, y un fichero ajeno contesta lo mismo que uno que no
-	// existe: este endpoint no debe servir para comprobar qué ids hay. Antes
-	// bastaba la sesión, así que cualquier cuenta podía borrar lo de todas. Un
-	// fichero sin dueño no lo borra nadie desde aquí: caduca solo.
-	if m.Owner == "" || m.Owner != "user:"+s.usuarioActual(r).ID {
-		errorJSON(w, http.StatusNotFound, "File not found")
-		return
-	}
-	if err := s.almacen.BorrarEntrada(id); err != nil {
+	// La comprobación de propiedad y el borrado comparten el mismo candado.
+	if err := s.almacen.DeleteOwned(id, "user:"+user.ID); err != nil {
+		if errors.Is(err, store.ErrNoEncontrado) {
+			errorJSON(w, http.StatusNotFound, "File not found")
+			return
+		}
 		errorJSON(w, http.StatusInternalServerError, "Could not delete the file")
 		return
 	}
@@ -86,7 +81,8 @@ func (s *Server) limpiar(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, http.StatusForbidden, "Cross-origin request refused")
 		return
 	}
-	if !s.exigirSesion(w, r) {
+	user := s.exigirSesion(w, r)
+	if user == nil {
 		return
 	}
 	abandonadas, borrados, invitados := s.Barrer()
@@ -112,6 +108,7 @@ func (s *Server) Barrer() (abandonadas, borrados []string, invitados int) {
 		borrados = []string{}
 	}
 	invitados = s.invitados.Limpiar()
+	s.almacen.PruneBundles()
 	return abandonadas, borrados, invitados
 }
 
@@ -124,10 +121,11 @@ func (s *Server) Barrer() (abandonadas, borrados []string, invitados int) {
 // antes de que los enlaces llevaran emisor no se enseñan a nadie y caducan
 // solos.
 func (s *Server) listarInvitados(w http.ResponseWriter, r *http.Request) {
-	if !s.exigirSesion(w, r) {
+	user := s.exigirSesion(w, r)
+	if user == nil {
 		return
 	}
-	yo := s.usuarioActual(r).ID
+	yo := user.ID
 	enlaces := []map[string]any{}
 	for _, e := range s.invitados.Listar() {
 		if e.CreatedBy == "" || e.CreatedBy != yo {
@@ -135,6 +133,7 @@ func (s *Server) listarInvitados(w http.ResponseWriter, r *http.Request) {
 		}
 		enlaces = append(enlaces, map[string]any{
 			"token":       e.Token,
+			"requestId":   store.RequestID(e.Token),
 			"label":       e.Label,
 			"createdAt":   e.CreatedAt,
 			"expiresAt":   e.ExpiresAt,
@@ -147,7 +146,12 @@ func (s *Server) listarInvitados(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/guest-links — acuña un enlace de subida para invitados.
 func (s *Server) crearInvitado(w http.ResponseWriter, r *http.Request) {
-	if !s.exigirSesion(w, r) {
+	user := s.exigirSesion(w, r)
+	if user == nil {
+		return
+	}
+	if !s.mutacionDelMismoOrigen(r) {
+		errorJSON(w, 403, "Cross-origin request refused")
 		return
 	}
 	// Tope modesto: los enlaces los acuña una persona, no un script. Sobre todo
@@ -163,13 +167,14 @@ func (s *Server) crearInvitado(w http.ResponseWriter, r *http.Request) {
 	}
 	// Con su emisor: es lo que hace que lo subido por el enlace aparezca en el
 	// panel de quien lo repartió, y que nadie más pueda listarlo ni revocarlo.
-	enlace, err := s.invitados.Crear(store.Campo(cuerpo, "ttlHours"), cuerpo["label"], s.usuarioActual(r).ID)
+	enlace, err := s.invitados.Crear(store.Campo(cuerpo, "ttlHours"), cuerpo["label"], user.ID)
 	if err != nil {
 		errorJSON(w, http.StatusInternalServerError, "Could not create the guest link")
 		return
 	}
 	escribirJSON(w, http.StatusCreated, map[string]any{"link": map[string]any{
 		"token":       enlace.Token,
+		"requestId":   store.RequestID(enlace.Token),
 		"label":       enlace.Label,
 		"createdAt":   enlace.CreatedAt,
 		"expiresAt":   enlace.ExpiresAt,
@@ -180,14 +185,19 @@ func (s *Server) crearInvitado(w http.ResponseWriter, r *http.Request) {
 
 // DELETE /api/guest-links/{token} — revoca un enlace al instante.
 func (s *Server) revocarInvitado(w http.ResponseWriter, r *http.Request) {
-	if !s.exigirSesion(w, r) {
+	user := s.exigirSesion(w, r)
+	if user == nil {
+		return
+	}
+	if !s.mutacionDelMismoOrigen(r) {
+		errorJSON(w, 403, "Cross-origin request refused")
 		return
 	}
 	token := r.PathValue("token")
 	// Sólo su emisor lo revoca, y un enlace ajeno contesta lo mismo que uno
 	// inexistente: la respuesta no debe servir para sondear tokens de otros.
 	enlace := s.invitados.Leer(token)
-	if enlace == nil || enlace.CreatedBy == "" || enlace.CreatedBy != s.usuarioActual(r).ID {
+	if enlace == nil || enlace.CreatedBy == "" || enlace.CreatedBy != user.ID {
 		errorJSON(w, http.StatusNotFound, "Guest link not found")
 		return
 	}

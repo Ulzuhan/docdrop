@@ -89,8 +89,8 @@ func (s *Server) descargar(w http.ResponseWriter, r *http.Request) {
 		demasiadas(w, res)
 		return
 	}
-	id := r.PathValue("id")
-	if !store.IDValido(id) {
+	id, _ := s.almacen.ResolveLink(r.PathValue("id"))
+	if id == "" {
 		errorJSON(w, http.StatusNotFound, "File not found")
 		return
 	}
@@ -195,8 +195,8 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		demasiadas(w, res)
 		return
 	}
-	id := r.PathValue("id")
-	if !store.IDValido(id) {
+	id, deadline := s.almacen.ResolveLink(r.PathValue("id"))
+	if id == "" {
 		errorJSON(w, http.StatusNotFound, "File not found")
 		return
 	}
@@ -214,8 +214,13 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	w.Header().Set("Cache-Control", "private, no-store")
+	escribirJSON(w, http.StatusOK, s.publicInfo(m, r.PathValue("id"), deadline))
+}
+
+func (s *Server) publicInfo(m *store.Meta, publicID string, deadline int64) map[string]any {
 	respuesta := map[string]any{
-		"id":            m.ID,
+		"id":            publicID,
 		"originalName":  m.OriginalName,
 		"size":          m.Size,
 		"mimeType":      m.MimeType,
@@ -225,15 +230,17 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		"maxDownloads":  m.MaxDownloads,
 		"encrypted":     m.Encrypted,
 	}
-	if m.UploadedBy != "" {
+	if deadline > 0 {
+		respuesta["expiresAt"] = min(m.ExpiresAt, deadline)
+	} else if m.UploadedBy != "" {
 		respuesta["uploadedBy"] = m.UploadedBy
 	}
 	if m.Encrypted {
-		if cabecera := s.cabeceraCifrada(id); cabecera != "" {
+		if cabecera := s.cabeceraCifrada(m.ID); cabecera != "" {
 			respuesta["header"] = cabecera
 		}
 	}
-	escribirJSON(w, http.StatusOK, respuesta)
+	return respuesta
 }
 
 // Una cabecera mayor que esto no es nuestra: dentro sólo hay un nombre y un tipo.

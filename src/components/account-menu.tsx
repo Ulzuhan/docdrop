@@ -62,12 +62,10 @@ export function AccountMenu({ email, accountUrl }: { email: string; accountUrl: 
         className="menu-trigger"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={text("myAccount")}
+        aria-label={`${shown} · ${text("myAccount")}`}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="avatar" aria-hidden>
-          {shown.slice(0, 1).toUpperCase()}
-        </span>
+        <span className="avatar" aria-hidden data-initial={Array.from(shown)[0]?.toUpperCase()} />
         <span className="who">{shown}</span>
         <ChevronDown aria-hidden />
       </button>

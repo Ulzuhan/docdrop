@@ -29,6 +29,7 @@ type datos struct {
 	CSS         []string
 	// Lo que el navegador necesita saber y no puede deducir.
 	Email         string
+	AccountMarker string
 	CuentaURL     string
 	SessionURL    string
 	AltaURL       string
@@ -102,7 +103,7 @@ func (s *Server) paginaInicio(w http.ResponseWriter, r *http.Request) {
 	}
 	d := datos{Pagina: "landing", Canonica: s.canonica("/")}
 	if u != nil {
-		d.Pagina, d.Email = "dashboard", u.Email
+		d.Pagina, d.Email, d.AccountMarker = "dashboard", u.Email, accountMarker(u.ID)
 	}
 	s.documento(w, r, d)
 }
@@ -152,7 +153,7 @@ func (s *Server) compartirGet(w http.ResponseWriter, r *http.Request) {
 // merece indexarse.
 func (s *Server) robots(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
-	b.WriteString("User-Agent: *\nAllow: /\nDisallow: /d/\nDisallow: /guest/\nDisallow: /api/\nDisallow: /share\n")
+	b.WriteString("User-Agent: *\nAllow: /\nDisallow: /d/\nDisallow: /s/\nDisallow: /guest/\nDisallow: /api/\nDisallow: /share\n")
 	if origen := s.origenPublico(); origen != "" {
 		b.WriteString("\nHost: " + origen + "\nSitemap: " + origen + "/sitemap.xml\n")
 	}
@@ -276,7 +277,7 @@ var plantilla = template.Must(template.New("doc").Parse(
 {{range .CSS}}<link rel="stylesheet" href="{{.}}">
 {{end}}</head>
 <body>
-<div id="app" data-page="{{.Pagina}}"{{if .Email}} data-email="{{.Email}}"{{end}}{{if .FicheroID}} data-file-id="{{.FicheroID}}"{{end}}{{if .TokenInvitado}} data-guest-token="{{.TokenInvitado}}"{{end}}{{if .CuentaURL}} data-account-url="{{.CuentaURL}}"{{end}}{{if .SessionURL}} data-session-url="{{.SessionURL}}"{{end}}{{if .AltaURL}} data-enroll-url="{{.AltaURL}}"{{end}}{{if .Footer}} data-footer-links="on"{{end}}></div>
+<div id="app" data-page="{{.Pagina}}"{{if .AccountMarker}} data-account="{{.AccountMarker}}"{{end}}{{if .Email}} data-email="{{.Email}}"{{end}}{{if .FicheroID}} data-file-id="{{.FicheroID}}"{{end}}{{if .TokenInvitado}} data-guest-token="{{.TokenInvitado}}"{{end}}{{if .CuentaURL}} data-account-url="{{.CuentaURL}}"{{end}}{{if .SessionURL}} data-session-url="{{.SessionURL}}"{{end}}{{if .AltaURL}} data-enroll-url="{{.AltaURL}}"{{end}}{{if .Footer}} data-footer-links="on"{{end}}></div>
 {{if .JS}}<script type="module" nonce="{{.Nonce}}" src="{{.JS}}"></script>{{end}}
 </body></html>
 `))

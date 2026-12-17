@@ -28,8 +28,8 @@ func (s *Server) vistaPrevia(w http.ResponseWriter, r *http.Request) {
 		demasiadas(w, res)
 		return
 	}
-	id := r.PathValue("id")
-	if !store.IDValido(id) {
+	id, _ := s.almacen.ResolveLink(r.PathValue("id"))
+	if id == "" {
 		responderNoDisponible(w, store.ErrNoEncontrado)
 		return
 	}

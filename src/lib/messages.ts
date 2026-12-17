@@ -1,4 +1,5 @@
 const en = {
+  guestShare: "Send the full link to the person who requested the file. It includes the key they need to open it.",
   send: "Share files",
   sub: "Create a temporary link for each file. Anyone with the link can download it.",
   receive: "Receive files",
@@ -268,6 +269,7 @@ const en = {
 };
 
 const es : typeof en = {
+  guestShare: "Envía el enlace completo a quien te pidió el archivo. Contiene la clave para abrirlo.",
   send: "Enviar archivos",
   sub: "Crea un enlace temporal por archivo. Quien lo reciba podrá descargarlo sin cuenta.",
   receive: "Recibir archivos",
@@ -537,6 +539,7 @@ const es : typeof en = {
 };
 
 const fr : typeof en = {
+  guestShare: "Envoyez le lien complet à la personne qui a demandé le fichier. Il contient la clé pour l’ouvrir.",
   send: "Envoyer des fichiers",
   sub: "Créez un lien temporaire par fichier. Le destinataire peut le télécharger sans compte.",
   receive: "Recevoir des fichiers",
@@ -806,6 +809,7 @@ const fr : typeof en = {
 };
 
 const de : typeof en = {
+  guestShare: "Sende den vollständigen Link an die Person, die die Datei angefordert hat. Er enthält den Schlüssel zum Öffnen.",
   send: "Dateien senden",
   sub: "Erstelle für jede Datei einen temporären Link. Zum Herunterladen ist kein Konto nötig.",
   receive: "Dateien empfangen",

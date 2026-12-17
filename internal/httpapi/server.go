@@ -116,6 +116,14 @@ func (s *Server) rutas() {
 	m.HandleFunc("GET /api/zip", s.zip)
 
 	m.HandleFunc("GET /api/files", s.listarFicheros)
+	m.HandleFunc("GET /api/library", s.library)
+	m.HandleFunc("PUT /api/files/{id}/policy", s.policy)
+	m.HandleFunc("GET /api/bundles", s.manageBundles)
+	m.HandleFunc("POST /api/bundles", s.manageBundles)
+	m.HandleFunc("DELETE /api/bundles/{key}", s.manageBundles)
+	m.HandleFunc("GET /api/s/{key}", s.publicBundle)
+	m.HandleFunc("GET /s/{key}", s.bundlePage)
+	m.HandleFunc("PUT /api/files/{id}/favorite", s.favorite)
 	m.HandleFunc("DELETE /api/files/{id}", s.borrarFichero)
 	m.HandleFunc("POST /api/cleanup", s.limpiar)
 

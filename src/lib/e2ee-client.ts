@@ -247,7 +247,7 @@ export interface EntradaLlavero {
 }
 
 /** Al completar: la clave pasa de la huella del fichero al id del servidor. */
-export function consolidarClave(file: File, id: string, fragmento: string): void {
+export function consolidarClave(file: Pick<File, "name">, id: string, fragmento: string): void {
   try {
     localStorage.setItem(POR_ID + id, JSON.stringify({ k: fragmento, name: file.name } satisfies EntradaLlavero));
   } catch {

@@ -27,6 +27,8 @@ export type ItemState = "pending" | "uploading" | "done" | "error" | "cancelled"
 
 export interface QueueItem {
   key: string;
+  batch:number;
+  batchSize:number;
   file: File;
   state: ItemState;
   settings: Pick<QueueOptions, "ttlHours" | "maxDownloads" | "encrypt">;
@@ -50,7 +52,7 @@ export interface QueueOptions {
   maxDownloads: number;
   /** Encrypt in the browser before the first byte leaves it. */
   encrypt: boolean;
-  onCompleted?: () => void;
+  onCompleted?: (result: UploadResult & {encrypted:boolean}) => void;
   /** Extra headers on every upload request: how the guest page authenticates. */
   headers?: Record<string, string>;
   /** Called on 401. The dashboard signs in again; the guest page shows its own message. */
@@ -81,6 +83,7 @@ export function useUploadQueue({
   const queue = useRef<QueueItem[]>([]);
   const handles = useRef(new Map<string, UploadHandle>());
   const running = useRef(0);
+  const batchNumber = useRef(0);
   const acquiring = useRef(false);
   const wakeLock = useRef<WakeLockSentinel | null>(null);
   // Snapshot settings on selection. A retry must keep the original encryption mode.
@@ -147,6 +150,11 @@ export function useUploadQueue({
       if (item.state !== "pending") continue;
 
       const { key, file } = item;
+      // Two equal fingerprints share a checkpoint (also with older versions).
+      // Never allow two writers to resume or overwrite it at the same time.
+      if (queue.current.some(other => other.state === "uploading" &&
+          other.file.size === file.size && other.file.name === file.name &&
+          other.file.lastModified === file.lastModified)) continue;
       const opts = { ...options.current, ...item.settings };
       running.current += 1;
       update(key, { state: "uploading" });
@@ -155,7 +163,8 @@ export function useUploadQueue({
       const onProgress = ({ loaded, confirmed, total, resumed }: { loaded: number; confirmed: number; total: number; resumed: boolean }) => {
         const current = queue.current.find((it) => it.key === key);
         const patch: Partial<QueueItem> = { loaded, confirmed, total, resumed, finishing: confirmed === total };
-        if (current && current.startedAt === undefined) {
+        if (!current || current.state !== "uploading") return;
+        if (current.startedAt === undefined) {
           patch.startedAt = Date.now();
           patch.baseline = loaded;
         }
@@ -215,13 +224,13 @@ export function useUploadQueue({
           const current = queue.current.find((it) => it.key === key);
           update(key, { state: "done", result, loaded: current?.total ?? result.size });
           void hasPending(account).then(setRecoverable);
-          options.current.onCompleted?.();
+          options.current.onCompleted?.(result);
         })
         .catch((error: unknown) => {
           const message = error instanceof Error ? error.message : "Upload failed";
           if (message === "UNAUTHORIZED") {
             if (options.current.onUnauthorized) {
-              update(key, { state: "error", error: "This link no longer allows uploads" });
+              update(key, { state: "error", finishing: false, error: opts.headers?.["x-docdrop-guest"] ? "This link no longer allows uploads" : "UNAUTHORIZED" });
               options.current.onUnauthorized();
             } else {
               window.location.href = "/api/auth/login";
@@ -250,15 +259,16 @@ export function useUploadQueue({
   }, [pump]);
 
   const enqueue = useCallback(
-    (files: File[]) => {
+    (files: File[], settings?:QueueItem["settings"]) => {
       if (files.length === 0) return;
-      const base = queue.current.length;
-      const { ttlHours, maxDownloads, encrypt } = options.current;
+      const batch=++batchNumber.current;
+      const { ttlHours, maxDownloads, encrypt } = settings ?? options.current;
       commit([
         ...queue.current,
         ...files.map((file, i) => ({
           // Stable even when name and size repeat within the same batch.
-          key: `${file.name}:${file.size}:${file.lastModified}:${base + i}:${Date.now()}`,
+          key: `${batch}:${i}`,
+          batch,batchSize:files.length,
           file,
           settings: { ttlHours, maxDownloads, encrypt },
           state: "pending" as ItemState,

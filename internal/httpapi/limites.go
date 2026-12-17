@@ -211,6 +211,10 @@ func cuerpoJSON(r *http.Request) map[string]any {
 }
 
 func escribirJSON(w http.ResponseWriter, estado int, v any) {
+	// Enlaces, invitaciones y datos de sesión no deben guardarse en cachés.
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	datos, err := json.Marshal(v)
 	if err != nil {
 		http.Error(w, `{"error":"internal"}`, http.StatusInternalServerError)

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Ulzuhan/docdrop/internal/auth"
+	"github.com/Ulzuhan/docdrop/internal/store"
 )
 
 // cuenta siembra una persona y devuelve su cookie firmada.
@@ -114,6 +115,9 @@ func TestSesionYEnlaceDeInvitadoALaVez(t *testing.T) {
 	}
 	// Y el fichero es de quien emitió el enlace, no de quien lo subió.
 	m := b.almacen.LeerMeta(id)
+	if e := b.almacen.Library(id); e.Origin != "received" || e.RequestID != store.RequestID(token) {
+		t.Errorf("origen de subida incorrecto: %+v", e)
+	}
 	if m == nil || m.Owner != "user:otra-persona" {
 		t.Fatalf("el dueño debería ser el emisor del enlace: %+v", m)
 	}
