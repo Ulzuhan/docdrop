@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.4.0 — 2026-12-17
+
+- Resume interrupted uploads, including those started with v3.3.2. Verify
+  stored parts before reusing them and keep progress through temporary
+  failures. Recover the existing link if the final response was lost.
+- Pause and retry from the queue, see confirmed progress after a reload
+  and use larger touch controls in English, Spanish, French and German.
+  Limit mobile upload concurrency and reuse buffers for large files.
+- Retry interrupted encrypted downloads by range while the tab stays open.
+  Check offsets and lengths before continuing decryption.
+
 ## 3.3.2 — 2026-12-16
 
 - Open the StatusDrop dashboard from the app switcher. Keep System status on
