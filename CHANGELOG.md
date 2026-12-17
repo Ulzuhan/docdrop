@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.6.0 — 2026-12-17
 
 - Browse sent and received files in a searchable library with favorites,
   filters, storage usage, transfer progress and recent link history. Use grid
