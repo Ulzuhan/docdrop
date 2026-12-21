@@ -31,7 +31,7 @@ COPY --from=assets /app/internal/web/dist ./internal/web/dist
 # reconstruirlo igual desde otro directorio.
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/docdrop ./cmd/docdrop
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime
 ENV HOSTNAME=0.0.0.0 PORT=3010 DOCDROP_DATA_DIR=/data DOCDROP_DRAIN_DIR=/tmp/docdrop-drain
 # Alpine con CA y shell: la shell la usa el `command` del compose para cargar el
 # fichero de entorno, y las CA hacen falta para hablar con el proveedor por
