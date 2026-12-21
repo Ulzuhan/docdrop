@@ -177,6 +177,8 @@ try {
   check("DocDrop aparece como herramienta actual",
     await aplicaciones.locator('.kc-switcher-link[aria-current] .kn-label span').first().innerText(), "DocDrop");
   check("Estado aparece por separado", await aplicaciones.locator(".kn-foot a").last().innerText(), "System status");
+  const oneleft = new URL(await aplicaciones.locator('a:has([data-product="oneleft"])').getAttribute("href"));
+  check("OneLeft abre la biblioteca", oneleft.href, "https://oneleft.kaicorplabs.com/?lang=en");
   const panel = new URL(await aplicaciones.locator('a:has([data-product="statusdrop"])').getAttribute("href"));
   check("StatusDrop abre el panel", panel.pathname, "/app");
   const estado = new URL(await aplicaciones.locator(".kn-foot a").last().getAttribute("href"));
