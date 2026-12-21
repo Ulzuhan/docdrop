@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.6.3 — 2026-12-21
+
+- Add Games to the app switcher in all four languages.
+
 ## 3.6.2 — 2026-12-21
 
 - Add OneLeft to the app switcher in all four languages.
