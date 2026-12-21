@@ -62,7 +62,7 @@ export function Header({
   </a>;
   return (
     <>
-      <SuiteHeader current="docdrop" name="DocDrop" brandHref="/" sprite="/kc/studio/icons-v1.svg?v=344f5feb"
+      <SuiteHeader current="docdrop" name="DocDrop" brandHref="/" sprite="/kc/studio/icons-v1.svg?v=68144469"
         language={lang} languages={languages} onLanguage={choose} text={k=>text(k as Key)}
         links={{labs:labs+"/",account:signedLink,status:destinations.find(d=>d.slug==="statusdrop")!.url+"/?lang="+lang}}
         entries={entries} center={center} actions={<>{storage && <Gauge storage={storage} />}{children ?? (!isSignedIn && signin)}</>}/>
