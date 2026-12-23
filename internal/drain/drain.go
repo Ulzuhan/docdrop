@@ -25,6 +25,14 @@ type Estado struct {
 	Ocupado   bool   `json:"ocupado"`
 	Cerrado   bool   `json:"cerrado"`
 	Listo     bool   `json:"listo"`
+	Carga     *Carga `json:"carga,omitempty"`
+}
+
+// Carga es una lectura puntual del control local. No incluye rutas, cuentas ni identificadores.
+type Carga struct {
+	Activas    int   `json:"activas"`
+	MaxTotal   int64 `json:"max_total_bytes"`
+	MaxFichero int64 `json:"max_fichero_bytes"`
 }
 
 type Control struct {
@@ -38,6 +46,7 @@ type Control struct {
 	vence      time.Time
 	cerrado    bool
 	activas    int
+	cuotas     Carga
 	generacion uint64
 	hasta      time.Time
 }
@@ -46,6 +55,13 @@ func Nuevo(ahora func() time.Time, pendientes func() (bool, error)) *Control {
 	var id [16]byte
 	rand.Read(id[:])
 	return &Control{instancia: hex.EncodeToString(id[:]), ahora: ahora, pendientes: pendientes}
+}
+
+// Cuotas aporta los límites de la instancia sin releer el entorno ni recorrer el almacén.
+func (c *Control) Cuotas(total, fichero int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cuotas = Carga{MaxTotal: total, MaxFichero: fichero}
 }
 
 func (c *Control) caducar() {
@@ -104,6 +120,11 @@ func (c *Control) Ejecutar(accion, turno string) (Estado, error) {
 	defer c.mu.Unlock()
 	c.caducar()
 	estado := Estado{Instancia: c.instancia}
+	if accion == "inspect" {
+		carga := c.cuotas
+		carga.Activas = c.activas
+		estado.Carga = &carga
+	}
 	if accion == "inspect" && c.turno != "" {
 		estado.Ocupado = true
 		estado.Cerrado = c.cerrado
@@ -139,6 +160,9 @@ func (c *Control) Ejecutar(accion, turno string) (Estado, error) {
 				return Estado{}, errOrden
 			}
 			estado.Ocupado = pendientes || c.generacion != generacion
+			if estado.Carga != nil {
+				estado.Carga.Activas = c.activas
+			}
 		}
 		c.cerrado = accion != "inspect" && !estado.Ocupado
 	}

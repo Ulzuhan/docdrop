@@ -200,6 +200,19 @@ try {
   check("los controles de navegación y búsqueda están alineados",
     await pagina.evaluate(() => [".side .nav-item", ".kn .search", ".split button", ".title"]
       .every(q => getComputedStyle(document.querySelector(q)).display.includes("flex"))), true);
+  const probarBuscador = async (vista) => {
+    const campo = pagina.locator('.search input[type="search"]:visible');
+    await campo.first().waitFor({ timeout: 5000 });
+    check("un solo buscador visible en " + vista, await campo.count(), 1);
+    await pagina.keyboard.press("/");
+    check("el atajo enfoca el buscador en " + vista, await campo.evaluate(el => el === document.activeElement), true);
+    await pagina.keyboard.type("informe");
+    check("la búsqueda recibe el texto en " + vista, await campo.inputValue(), "informe");
+    await pagina.keyboard.press("Escape");
+    check("Escape limpia la búsqueda en " + vista, await campo.inputValue(), "");
+    await pagina.keyboard.press("Escape");
+  };
+  await probarBuscador("escritorio");
   // El service worker: toma el control en la carga siguiente a su registro, y
   // es lo que decide si la descarga cifrada va en flujo hacia el disco o entera
   // por memoria. Sin esperar a que controle, el recorrido probaría siempre el
@@ -247,6 +260,7 @@ try {
   await pagina.locator('dialog.setup [data-pick="6"]').click();
   await pagina.locator('dialog.setup [data-submit]').click();
   await pagina.setViewportSize({ width: 360, height: 790 });
+  await probarBuscador("móvil");
   for (const [idioma, titulo] of Object.entries({
     es: "Mis archivos", fr: "Mes fichiers", de: "Meine Dateien", en: "My files",
   })) {

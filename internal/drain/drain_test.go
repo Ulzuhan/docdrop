@@ -124,9 +124,19 @@ func TestSocketPrivado(t *testing.T) {
 	if v, err := Consultar(dir, []string{"inspect"}); err != nil || v.Listo || v.Cerrado || v.Ocupado {
 		t.Fatal(v, err)
 	}
+	c.Cuotas(900, 300)
+	if !c.Admitir() || !c.Admitir() {
+		t.Fatal("no se admitieron las dos transferencias")
+	}
+	v, err := Consultar(dir, []string{"inspect"})
+	if err != nil || v.Carga == nil || *v.Carga != (Carga{Activas: 2, MaxTotal: 900, MaxFichero: 300}) || !v.Ocupado {
+		t.Fatal(v, err)
+	}
+	c.Terminar()
+	c.Terminar()
 	for _, accion := range []string{"begin", "status", "resume"} {
 		v, err := Consultar(dir, []string{accion, turno})
-		if err != nil || v.Instancia != c.instancia || v.Listo != (accion != "resume") || v.Cerrado != v.Listo {
+		if err != nil || v.Carga != nil || v.Instancia != c.instancia || v.Listo != (accion != "resume") || v.Cerrado != v.Listo {
 			t.Fatal(v, err)
 		}
 	}

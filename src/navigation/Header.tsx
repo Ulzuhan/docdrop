@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type Entry = { slug: string; name: string; href: string; description: string };
+export type Entry = { slug: string; name: string; href: string; description: string; themeLinks?: { mode: string; href: string }[] };
 export type Language = { code: string; name: string; href: string };
 type Props = {
   current: string;
@@ -17,6 +17,7 @@ type Props = {
   native?: boolean;
   themeOptions?: ReactNode;
   logo?: ReactNode;
+  /** Product controls such as search, shown once outside the compact menu. */
   center?: ReactNode;
   sections?: ReactNode;
   actions?: ReactNode;
@@ -34,7 +35,7 @@ export function Header({current, name, brandHref, brandLabel, languageNote, spri
       {slug === "trippanel" ? "tp" : slug === "labs" ? "K" : icon(slug === "account" ? "user" : slug)}
     </span>;
   const Switch = native ? "div" : "details";
-  return <header className="kn" lang={language} data-kc-version="0.2.1">
+  return <header className="kn" lang={language} data-kc-version="0.2.2">
     <div className="kn-bar">
       {entries.length > 0 && <Switch className="kn-switch">
         {native ? <button type="button" className="kn-trigger" popoverTarget="kc-app-switcher" aria-label={text("apps")} aria-controls="kc-app-switcher">{icon("grid")}</button> :
@@ -44,12 +45,13 @@ export function Header({current, name, brandHref, brandLabel, languageNote, spri
             <button type="button" data-kn-close="" popoverTarget={native ? "kc-app-switcher" : undefined} popoverTargetAction={native ? "hide" : undefined} aria-label={text("close")}>×</button>
           </div>
           <ul className="kc-switcher-list">{entries.map(item =>
-            <li key={item.slug}><a href={item.href} className="kc-switcher-link"
+            <li key={item.slug}>{(item.themeLinks ?? [{ mode: "", href: item.href }]).map(({mode,href}) =>
+            <a key={mode} href={href} className="kc-switcher-link" data-kn-for-theme={mode || undefined}
               aria-current={current === item.slug ? "page" : undefined}>
               {badge(item.slug)}
               <span className="kn-label"><span>{item.name}</span><span className="kc-switcher-desc">{item.description}</span></span>
               {item.slug === current && <span aria-hidden="true" className="kn-check">✓</span>}
-            </a></li>)}</ul>
+            </a>)}</li>)}</ul>
           <div className="kn-foot">
             <a href={links.labs} aria-current={current==="labs" ? "page" : undefined}>{icon("server")}KaiCorp Labs</a>
             <a href={links.account} aria-current={current==="account" ? "page" : undefined}>{icon("user")}{text("myAccount")}</a>

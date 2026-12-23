@@ -107,6 +107,7 @@ func Consultar(dir string, args []string) (Estado, error) {
 	var datos struct {
 		Instancia               string
 		Ocupado, Cerrado, Listo *bool
+		Carga                   *Carga
 	}
 	b, err := io.ReadAll(io.LimitReader(conn, 512))
 	if err != nil || len(b) >= 512 || json.Unmarshal(b, &datos) != nil || !turnoValido.MatchString(datos.Instancia) ||
@@ -114,5 +115,5 @@ func Consultar(dir string, args []string) (Estado, error) {
 		(*datos.Listo && (!*datos.Cerrado || *datos.Ocupado)) {
 		return Estado{}, errors.New("el control de drenaje no confirmó la orden")
 	}
-	return Estado{Instancia: datos.Instancia, Ocupado: *datos.Ocupado, Cerrado: *datos.Cerrado, Listo: *datos.Listo}, nil
+	return Estado{Instancia: datos.Instancia, Ocupado: *datos.Ocupado, Cerrado: *datos.Cerrado, Listo: *datos.Listo, Carga: datos.Carga}, nil
 }
