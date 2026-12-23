@@ -28,11 +28,16 @@ type banco struct {
 
 func nuevoBanco(t *testing.T) *banco {
 	t.Helper()
+	return nuevoBancoConCuota(t, 64<<20)
+}
+
+func nuevoBancoConCuota(t *testing.T, cuota int64) *banco {
+	t.Helper()
 	dir := t.TempDir()
 	b := &banco{reloj: time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)}
 	ahora := func() time.Time { return b.reloj }
 
-	almacen, err := store.Open(store.Config{Dir: dir, MaxTotal: 64 * 1024 * 1024, Ahora: ahora})
+	almacen, err := store.Open(store.Config{Dir: dir, MaxTotal: cuota, Ahora: ahora})
 	if err != nil {
 		t.Fatal(err)
 	}

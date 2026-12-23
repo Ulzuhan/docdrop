@@ -312,3 +312,26 @@ contestaba antes a quien copió mal un enlace.
 | Recorrido de navegador, invitados, enlaces de grupo, vistas previas y descarga descifrada en flujo | `scripts/test-navegador.sh` (91 comprobaciones), contra el binario y contra la imagen |
 | Node 2.3.1 → Go → el mismo Node | `scripts/test-compatibilidad.sh` (55 comprobaciones) |
 | Uso de memoria acotado | 1 GiB de ida y vuelta contra el binario: RSS 11,6 → 12,9 MB, SHA-256 idéntico, rango de 500 MB exacto |
+
+## Capacidad y medición de transferencias
+
+La respuesta de `drain inspect` por el socket de administración local puede
+incluir `carga` con `activas`, `max_total_bytes` y `max_fichero_bytes`. Son
+contadores y límites agregados. Se omiten nombres, identificadores y contenido.
+Los lectores deben aceptar imágenes anteriores sin ese campo. La lectura no
+reserva ni inicia un drenaje.
+
+Ajusta `DOCDROP_MAX_TOTAL_BYTES` y `DOCDROP_MAX_FILE_BYTES` al presupuesto del
+volumen y deja espacio para datos parciales, directorios, la base de datos y
+copias previas. Las cuotas de objetos y el tamaño aparente de la carpeta miden
+cosas distintas. Comprueba la ocupación antes de reducir la cuota.
+
+Para medir el bucle de copia local con datos de prueba usa
+`DOCDROP_ENSAYO_MIB=64 go test -count=1 -v -run '^TestMedirFlujo$' ./internal/httpapi`.
+Ejecuta uno y tres flujos con y sin compresión simultánea. Mantén el mismo
+almacenamiento y límite de memoria para comparar ejecuciones. La medida cubre
+el bucle de lectura y escritura. Añade `DOCDROP_ENSAYO_HTTP=1` para subir y
+descargar por HTTP en la interfaz local con un almacén temporal. Esta variante
+incluye al cliente y la verificación de los bytes descargados mediante SHA-256.
+Elige un `TMPDIR` en disco y deja espacio para al menos cuatro veces el tamaño
+de la muestra más los metadatos. El navegador y la red exterior se miden aparte.

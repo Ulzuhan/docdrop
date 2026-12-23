@@ -85,6 +85,9 @@ func Nuevo(p Piezas) *Server {
 		ahora:     p.Ahora,
 		sinVuelo:  make(chan struct{}),
 	}
+	if p.Almacen != nil {
+		s.drenaje.Cuotas(p.Almacen.MaxTotal(), p.Almacen.MaxFichero())
+	}
 	// Sin construcción de vite el binario sigue sirviendo la API: es lo que
 	// permite pasarle las suites sin pasar antes por el frontend.
 	recursos, err := web.Cargar()
