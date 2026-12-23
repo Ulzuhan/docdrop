@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.6.4 — 2026-12-23
+
+- Keep search accessible on desktop and mobile when the shared application header is regenerated.
+- Report active transfers and configured storage limits through the local drain control.
+
 ## 3.6.3 — 2026-12-21
 
 - Add Games to the app switcher in all four languages.
