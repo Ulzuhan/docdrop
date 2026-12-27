@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.6.5 — 2026-12-27
+
+- Keep search and transfer actions in place when switching applications. Support keyboard navigation and carry language and appearance to the next product.
+
 ## 3.6.4 — 2026-12-23
 
 - Keep search accessible on desktop and mobile when the shared application header is regenerated.
