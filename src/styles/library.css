@@ -4440,3 +4440,11 @@ body {
     gap: 5px;
   }
 }
+
+/* The toolbar uses the full viewport with padding, unlike the public sites. */
+@media (max-width: 560px) {
+  .kn .kn-bar .kn-switch .kn-pop {
+    inset-inline: 12px;
+    width: auto;
+  }
+}
