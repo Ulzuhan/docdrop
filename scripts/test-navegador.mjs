@@ -178,7 +178,11 @@ try {
     await aplicaciones.locator('.kc-switcher-link[aria-current] .kn-label span').first().innerText(), "DocDrop");
   check("Estado aparece por separado", await aplicaciones.locator(".kn-foot a").last().innerText(), "System status");
   const oneleft = new URL(await aplicaciones.locator('a:has([data-product="oneleft"])').getAttribute("href"));
-  check("OneLeft abre la biblioteca", oneleft.href, "https://oneleft.kaicorplabs.com/?lang=en");
+  check("OneLeft conserva el idioma y la preferencia del sistema", oneleft.href,
+    "https://oneleft.kaicorplabs.com/?lang=en&kc_theme=system");
+  const games = new URL(await aplicaciones.locator('a:has([data-product="games"])').getAttribute("href"));
+  check("Games conserva las preferencias sin iniciar sesión", games.href,
+    "https://games.kaicorplabs.com/?lang=en&kc_theme=system");
   const panel = new URL(await aplicaciones.locator('a:has([data-product="statusdrop"])').getAttribute("href"));
   check("StatusDrop abre el panel", panel.pathname, "/app");
   const estado = new URL(await aplicaciones.locator(".kn-foot a").last().getAttribute("href"));
