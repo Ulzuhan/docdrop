@@ -50,13 +50,22 @@ export interface FuenteCifrada extends FuenteSubida {
   fragmento: string;
 }
 
+type FileHeader = Pick<File, "name" | "type" | "size">;
+function headerFor(file: FileHeader): CabeceraE2EE {
+  return { name: file.name, mimeType: file.type || "application/octet-stream", size: file.size };
+}
+
+/** Exact DDE1 envelope length before opening a reservation, including the encrypted header. */
+export function uploadSize(file: FileHeader, encrypted: boolean) {
+  if (!encrypted) return file.size;
+  const length = new TextEncoder().encode(JSON.stringify(headerFor(file))).length + ETIQUETA;
+  const prefixBytes = empaquetarPrefijo(new Uint8Array(length), TROZO_CLARO).byteLength;
+  return prefixBytes + file.size + Math.max(1, Math.ceil(file.size / TROZO_CLARO)) * ETIQUETA;
+}
+
 export async function fuenteCifrada(file: File, claveExistente?: Uint8Array): Promise<FuenteCifrada> {
   const clave = claveExistente ?? nuevaClave();
-  const cabecera: CabeceraE2EE = {
-    name: file.name,
-    mimeType: file.type || "application/octet-stream",
-    size: file.size,
-  };
+  const cabecera = headerFor(file);
   const prefijo = empaquetarPrefijo(await cifrarCabecera(clave, cabecera), TROZO_CLARO);
 
   const trozos = Math.max(1, Math.ceil(file.size / TROZO_CLARO));

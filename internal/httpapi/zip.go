@@ -101,8 +101,9 @@ func (s *Server) zip(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	defer soltarTodo(false) // Hecho es idempotente aun si el transporte aborta
 	for _, id := range ids {
-		reclamo, err := s.almacen.Reclamar(id, true)
+		reclamo, err := s.almacen.ReclamarDurante(r.Context(), id, true)
 		if err != nil {
 			continue
 		}

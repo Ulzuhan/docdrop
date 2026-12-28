@@ -25,6 +25,12 @@ PORT="${PORT:-3996}"
 export BASE="http://127.0.0.1:$PORT"
 export PUERTO_IDP="${PUERTO_IDP:-9996}"
 export CLIENT_ID="docdrop-pruebas"
+for puerto in "$PORT" "$PUERTO_IDP"; do
+  if ss -tln 2>/dev/null | grep -qE ":$puerto "; then
+    echo "puerto de prueba ocupado: $puerto" >&2
+    exit 1
+  fi
+done
 WORK="$(mktemp -d)"
 LOG="$WORK/server.log"
 
@@ -62,7 +68,7 @@ for _ in $(seq 1 90); do
   sleep 0.5
 done
 
-if ! curl -sf -o /dev/null "$BASE/"; then
+if ! kill -0 "$server_pid" 2>/dev/null || ! curl -sf -o /dev/null "$BASE/"; then
   echo "el servidor no arrancó:"
   tail -20 "$LOG"
   cleanup

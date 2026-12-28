@@ -81,23 +81,40 @@ function putPart(
   onBytes: (bytes: number) => void,
   checksum: string | null,
   headers?: Record<string, string>
-): Promise<void> {
+): Promise<boolean> {
   return new Promise((resolve, reject) => {
     check(signal);
     const xhr = new XMLHttpRequest();
     const abort = () => xhr.abort();
-    xhr.onloadend = () => signal.removeEventListener("abort", abort);
+    let idle: ReturnType<typeof setTimeout>;
+    let stalled = false;
+    function watch() {
+      clearTimeout(idle);
+      idle = setTimeout(() => { stalled = true; xhr.abort(); }, 60_000);
+    }
+    xhr.onloadend = () => {
+      clearTimeout(idle);
+      signal.removeEventListener("abort", abort);
+    };
     let lastLoaded = 0;
 
     xhr.upload.addEventListener("progress", (e) => {
       // Reports the delta, not the total, so parallel chunks can be summed.
+      watch();
       onBytes(e.loaded - lastLoaded);
       lastLoaded = e.loaded;
     });
 
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
-        resolve();
+        try {
+          const receipt = JSON.parse(xhr.responseText);
+          if (receipt.ok !== true || receipt.index !== index) throw new Error();
+          resolve(receipt.alreadyReceived === true);
+        } catch {
+          onBytes(-lastLoaded);
+          reject(new Error("Missing part confirmation"));
+        }
       } else if (xhr.status === 401) {
         reject(new Error("UNAUTHORIZED"));
       } else {
@@ -116,7 +133,10 @@ function putPart(
       onBytes(-lastLoaded);
       reject(new Error("Network error"));
     };
-    xhr.onabort = () => reject(new Error("ABORTED"));
+    xhr.onabort = () => {
+      onBytes(-lastLoaded);
+      reject(new Error(stalled ? "Network timeout" : "ABORTED"));
+    };
 
     signal.addEventListener("abort", abort, { once: true });
 
@@ -127,6 +147,7 @@ function putPart(
       xhr.setRequestHeader(name, value);
     }
     xhr.send(body);
+    watch();
   });
 }
 
@@ -136,6 +157,8 @@ export interface UploadOptions {
   fragment?: string;
   ttlHours: number;
   maxDownloads?: number;
+  onSession?: (checkpoint: Checkpoint) => void;
+  onVerify?: (verifying: boolean) => void;
   onProgress?: (progress: Progress) => void;
   /** Chunks sent at once. More than one uses the link better. */
   concurrency?: number;
@@ -158,10 +181,11 @@ export interface UploadOptions {
 
 export function uploadFileInChunks(file: File, options: UploadOptions): UploadHandle {
   const controller = new AbortController();
-  const concurrency = options.concurrency ?? 2;
+  const concurrency = options.concurrency ?? (typeof matchMedia !== "undefined" && matchMedia("(pointer: coarse)").matches ? 1 : 2);
   const retries = options.retries ?? 3;
 
   const { signal } = controller;
+  const metadataSignal = () => AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
   const { marker, fuente, headers } = options;
   const total = fuente?.size ?? file.size;
   const promise = (async (): Promise<UploadResult> => {
@@ -172,7 +196,7 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
 
     if (checkpoint) {
       const id = checkpoint.id;
-      const res = await fetch(`/api/upload/${id}`, { headers, signal, cache: "no-store" });
+      const res = await fetch(`/api/upload/${id}`, { headers, signal: metadataSignal(), cache: "no-store" });
       if (res.ok) {
         const state = await res.json();
         if (state.uploadId !== id || state.size !== total || state.encrypted !== Boolean(fuente)) {
@@ -198,7 +222,7 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
     }
 
     async function completed(id: string): Promise<UploadResult | null> {
-      const res = await fetch(`/api/info/${id}`, { signal, cache: "no-store" });
+      const res = await fetch(`/api/info/${id}`, { signal: metadataSignal(), cache: "no-store" });
       if (res.status === 404 || res.status === 410) return null;
       const info = await jsonOrThrow(res, "Could not fetch file status");
       if (info.id !== id || info.size !== total || Boolean(info.encrypted) !== Boolean(fuente) ||
@@ -209,7 +233,9 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
     if (!checkpoint) {
       check(signal);
       const res = await fetch("/api/upload/init", {
-        method: "POST", signal,
+        // If pause arrives while init is being acknowledged, remember the
+        // accepted reservation before stopping. Never send a block after pause.
+        method: "POST", signal: AbortSignal.timeout(30_000),
         headers: { "Content-Type": "application/json", ...options.headers },
         body: JSON.stringify({
           filename: fuente ? options.neutro?.filename ?? "encrypted" : file.name,
@@ -227,9 +253,13 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
       checkpoint = { id: data.uploadId as string, fragment: options.fragment, created: Date.now(), confirmed: 0 };
       chunkSize = data.chunkSize as number;
       totalParts = data.totalParts as number;
+      if (!/^[a-f0-9]{12,64}$/.test(checkpoint.id)) throw new Error("Invalid upload ID");
+      if (typeof data.sessionExpiresAt === "number") checkpoint.created = data.sessionExpiresAt - 86400000;
       writeMarker(marker, checkpoint);
     }
     const saved = checkpoint;
+    options.onSession?.(saved);
+    check(signal);
     const uploadId = saved.id;
     if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0 || totalParts !== Math.ceil(total / chunkSize)) {
       throw new Error("Invalid upload geometry");
@@ -245,6 +275,13 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
         loaded: Math.min(total, confirmed + inFlight), confirmed, total, resumed: done.size > 0
       });
     }
+    async function verify(index: number, expected: string | null) {
+      check(signal);
+      const response = await fetch(`/api/upload/${uploadId}?verify=${index}`, { headers, signal: metadataSignal(), cache: "no-store" });
+      const verified = await jsonOrThrow(response, "Could not fetch upload status");
+      if (!expected || !verified.sha256 || expected !== verified.sha256) throw new Error("FILE_MISMATCH");
+    }
+    if (done.size) options.onVerify?.(true);
     report(0);
     // Filename, size and modification time are only hints. Verify every
     // committed range before allowing any more bytes into this session.
@@ -253,17 +290,12 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
       const start = index * chunkSize;
       const end = start + bytes(index);
       const data = fuente ? await fuente.rango(start, end) as Uint8Array<ArrayBuffer> : file.slice(start, end);
-      const expected = await sha256Hex(data);
-      check(signal);
-      const response = await fetch(`/api/upload/${uploadId}?verify=${index}`, { headers, signal, cache: "no-store" });
-      const verified = await jsonOrThrow(response, "Could not fetch upload status");
-      if (!expected || !verified.sha256 || expected !== verified.sha256) throw new Error("FILE_MISMATCH");
+      await verify(index, await sha256Hex(data));
     }
+    if (done.size) options.onVerify?.(false);
     saved.confirmed = confirmed;
-    if (saved.legacy) {
-      delete saved.legacy;
-      writeMarker(marker, saved);
-    }
+    delete saved.legacy;
+    writeMarker(marker, saved);
     let cursor = 0;
     async function worker() {
       while (cursor < pending.length) {
@@ -286,10 +318,13 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
         for (;;) {
           check(signal);
           try {
-            await putPart(uploadId, index, body, signal, delta => {
+            const duplicate = await putPart(uploadId, index, body, signal, delta => {
               sent += delta;
               report(delta);
             }, checksum, headers);
+            // Another device may have claimed this part after our initial GET.
+            // The API never overwrites it. Check its actual contents before counting it.
+            if (duplicate) await verify(index, checksum);
             confirmed += body.byteLength;
             saved.confirmed = confirmed;
             writeMarker(marker, saved);
@@ -298,7 +333,8 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
           } catch (error) {
             check(signal);
             if (error instanceof RequestFailure && error.status < 500 && ![408, 422].includes(error.status)) throw error;
-            if (error instanceof Error && error.message === "UNAUTHORIZED") throw error;
+            if (error instanceof Error && ["UNAUTHORIZED", "FILE_MISMATCH"].includes(error.message)) throw error;
+            if (sent) { report(-sent); sent = 0; }
             if (navigator.onLine === false || ++attempt > retries) throw error;
             await delay(1000 * attempt, signal);
           }
@@ -315,7 +351,7 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
     }
     check(signal);
     try {
-      const res = await fetch(`/api/upload/${uploadId}/complete`, { method: "POST", headers, signal });
+      const res = await fetch(`/api/upload/${uploadId}/complete`, { method: "POST", headers, signal: metadataSignal() });
       const result = await jsonOrThrow(res, "Could not complete the upload");
       if (result.id !== uploadId || result.size !== total || typeof result.downloadUrl !== "string") {
         throw new Error("Missing upload confirmation");
@@ -332,7 +368,7 @@ export function uploadFileInChunks(file: File, options: UploadOptions): UploadHa
 
   return {
     promise: promise.catch((error: unknown) => {
-      if (error instanceof Error && error.name === "AbortError") throw new Error("ABORTED");
+      if (signal.aborted && error instanceof Error && error.name === "AbortError") throw new Error("ABORTED");
       throw error;
     }),
     abort: () => controller.abort(),

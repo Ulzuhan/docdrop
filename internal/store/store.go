@@ -41,7 +41,9 @@ type Store struct {
 	// del recuento de disco. Ver cuota.go.
 	cuotaMu    sync.Mutex
 	reservados int64
-	usadoValor int64
+	flujos     map[string]int64
+	capacidad  Capacidad
+	libres     func(string) (int64, error)
 	usadoEn    time.Time
 	usadoVale  bool
 
@@ -82,6 +84,8 @@ func Open(cfg Config) (*Store, error) {
 		dir:            cfg.Dir,
 		maxFile:        cfg.MaxFile,
 		maxTotal:       cfg.MaxTotal,
+		flujos:         make(map[string]int64),
+		libres:         libresVolumen,
 		ahora:          cfg.Ahora,
 		candados:       candados{m: map[string]*candado{}},
 		vuelo:          map[string][]*plaza{},
@@ -277,27 +281,6 @@ func (s *Store) ListarMeta() []Meta {
 	return metas
 }
 
-// sesionViva dice si la entrada es una subida troceada que todavía se puede
-// reanudar. Se lee session.json a mano, sin pasar por el paquete uploads, para
-// no crear una dependencia circular entre los dos.
-func (s *Store) sesionViva(id string, ahora time.Time) bool {
-	d, err := s.DirEntrada(id)
-	if err != nil {
-		return false
-	}
-	datos, err := os.ReadFile(filepath.Join(d, "session.json"))
-	if err != nil {
-		return false
-	}
-	var ses struct {
-		SessionExpiresAt *int64 `json:"sessionExpiresAt"`
-	}
-	if json.Unmarshal(datos, &ses) != nil || ses.SessionExpiresAt == nil {
-		return false
-	}
-	return *ses.SessionExpiresAt > ms(ahora)
-}
-
 // Limpiar borra lo caducado y lo agotado. Devuelve los ids retirados.
 func (s *Store) Limpiar() []string {
 	ahora := s.ahora()
@@ -316,16 +299,26 @@ func (s *Store) Limpiar() []string {
 func (s *Store) limpiarEntrada(id string, ahora time.Time) bool {
 	m := s.LeerMeta(id)
 	if m == nil {
-		// Sin ficha puede ser una subida troceada en vuelo: mientras su sesión
-		// siga viva no se toca, o se borraría un fichero de gigas a mitad.
-		if s.sesionViva(id, ahora) {
+		// Una subida directa no tiene ficha hasta cerrar. El mtime del
+		// directorio no cambia mientras llegan bytes al archivo interior.
+		s.cuotaMu.Lock()
+		_, enCurso := s.flujos[id]
+		s.cuotaMu.Unlock()
+		if enCurso {
 			return false
 		}
-		// Directorio huérfano de una subida interrumpida: se retira cuando se
-		// ha enfriado.
 		d, err := s.DirEntrada(id)
 		if err != nil {
 			return false
+		}
+		// Sólo el gestor de subidas retira sesiones caducadas, bajo su
+		// candado exclusivo. Si hay una ficha ilegible o recién publicada
+		// tampoco estamos ante un huérfano. El orden evita pasar por alto
+		// el relevo session.json → meta.json.
+		for _, nombre := range []string{"session.json", "meta.json"} {
+			if _, err := os.Lstat(filepath.Join(d, nombre)); !os.IsNotExist(err) {
+				return false
+			}
 		}
 		info, err := os.Stat(d)
 		if err != nil {

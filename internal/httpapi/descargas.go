@@ -104,7 +104,7 @@ func (s *Server) descargar(w http.ResponseWriter, r *http.Request) {
 	}
 	ruta, _ := s.almacen.RutaBlob(id)
 	info, serr := os.Stat(ruta)
-	if serr != nil {
+	if serr != nil || !info.Mode().IsRegular() || info.Size() != disponible.Meta.Size {
 		errorJSON(w, http.StatusNotFound, "File data not found")
 		return
 	}
@@ -128,25 +128,29 @@ func (s *Server) descargar(w http.ResponseWriter, r *http.Request) {
 
 	// Se vuelve a comprobar bajo el candado del fichero: la disponibilidad puede
 	// cambiar durante el stat y la validación.
-	reclamo, err := s.almacen.Reclamar(id, !vistaPrevia && !reanudando)
+	reclamo, err := s.almacen.ReclamarDurante(r.Context(), id, !vistaPrevia && !reanudando)
 	if err != nil {
 		responderNoDisponible(w, err)
 		return
 	}
 
+	defer reclamo.Hecho(false) // sin efecto si ya se contabilizó la entrega
 	f, ferr := os.Open(ruta)
 	if ferr != nil {
-		_ = reclamo.Hecho(false)
 		errorJSON(w, http.StatusNotFound, "File data not found")
 		return
 	}
 	defer f.Close()
+	actual, err := f.Stat()
+	if err != nil || !os.SameFile(info, actual) || actual.Size() != reclamo.Meta.Size {
+		errorJSON(w, http.StatusNotFound, "File data not found")
+		return
+	}
 
 	longitud := tamano
 	if parcial != nil {
 		longitud = parcial.fin - parcial.inicio + 1
 		if _, err := f.Seek(parcial.inicio, io.SeekStart); err != nil {
-			_ = reclamo.Hecho(false)
 			errorJSON(w, http.StatusInternalServerError, "Download failed")
 			return
 		}
