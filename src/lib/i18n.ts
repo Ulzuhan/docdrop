@@ -13,10 +13,11 @@ export function useCopy() {
 export function failureMessage(error: string | undefined) {
   const message = error ?? "";
   return translate(message === "FILE_MISMATCH" ? "fileMismatch" :
+    message === "ALREADY_QUEUED" ? "alreadyQueued" :
     /too large/i.test(message) ? "large" :
     /empty|positive integer/i.test(message) ? "emptyFile" :
     /fetch upload status|fetch file status/i.test(message) ? "checkFailed" :
-    /network|fetch|connection|load failed|internet/i.test(message) ? "offline" :
+    /network|fetch|connection|load failed|internet|timeout|timed out/i.test(message) ? "offline" :
     /storage|space/i.test(message) ? "quota" :
     /rate limit|too many/i.test(message) ? "rate" :
     /no longer allows/i.test(message) ? "guestClosed" : "failed");

@@ -11,11 +11,13 @@ import {
   type Model,
 } from "./data";
 import { request } from "./links";
+import type { PendingUpload } from "@/lib/resume";
 import type { QueueItem } from "@/lib/upload-queue";
 import type { Key } from "./copy";
 
 const empty: Capacity = { usedBytes: 0, totalBytes: 0, maxFileBytes: 0, reservedBytes: 0 };
-type Library = { storage: Capacity; files: StoredFile[]; offset: number };
+const noPending: PendingUpload[] = [];
+type Library = { pendingUploads: PendingUpload[]; storage: Capacity; files: StoredFile[]; offset: number };
 type Failure = Extract<Key, "network" | "offline" | "signedOut">;
 const POLL_MS = 10000;
 
@@ -64,7 +66,7 @@ export function useLibrary() {
         return;
       }
       if (result.ok) {
-        const { files, history, storage } = result.value;
+        const { files, history, storage, pendingUploads = noPending } = result.value;
         etag = result.headers.get("etag") ?? undefined;
         const now = Number(result.headers.get("X-DocDrop-Now"));
         const offset = now ? now - Date.now() : 0;
@@ -73,8 +75,9 @@ export function useLibrary() {
           const sameFiles =
             old && old.files.length === rows.length && JSON.stringify(old.files) === JSON.stringify(rows);
           const sameClock = old && Math.abs(old.offset - offset) < 1500;
-          if (sameFiles && sameClock && JSON.stringify(old.storage) === JSON.stringify(storage)) return old;
-          return { files: sameFiles ? old.files : rows, storage, offset: sameClock ? old.offset : offset };
+          const samePending = old && JSON.stringify(old.pendingUploads) === JSON.stringify(pendingUploads);
+          if (samePending && sameFiles && sameClock && JSON.stringify(old.storage) === JSON.stringify(storage)) return old;
+          return { files: sameFiles ? old.files : rows, pendingUploads: samePending ? old.pendingUploads : pendingUploads, storage, offset: sameClock ? old.offset : offset };
         });
         fail(null);
       } else if (result.status === 304) {
@@ -132,6 +135,7 @@ export function useLibrary() {
     remember,
     files,
     storage: snapshot?.storage ?? empty,
+    pendingUploads: snapshot?.pendingUploads ?? noPending,
     now,
     loading: !snapshot && !problem,
     problem,

@@ -43,9 +43,8 @@ func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(history, func(i, j int) bool { return history[i].BurnedAt > history[j].BurnedAt })
 	// The clock is transmitted separately. Unchanged private snapshots
 	// do not cross the network or get re-parsed by the browser every poll.
-	payload, err := json.Marshal(map[string]any{"files": active, "history": history, "storage": map[string]any{
-		"usedBytes": s.almacen.Usado(), "totalBytes": s.almacen.MaxTotal(), "reservedBytes": s.almacen.Reservados(), "maxFileBytes": s.almacen.MaxFichero(),
-	}})
+	space := s.almacen.Capacidad()
+	payload, err := json.Marshal(map[string]any{"files": active, "history": history, "storage": space, "pendingUploads": s.subidas.ResumenDe(space.Sesiones, owner)})
 	if err != nil {
 		errorJSON(w, 500, "Could not load library")
 		return

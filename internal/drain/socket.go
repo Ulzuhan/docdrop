@@ -21,23 +21,27 @@ func ruta(dir string) (string, error) {
 	return path, nil
 }
 
-// Escuchar crea su propio directorio. Nunca borra un socket ajeno ni
-// reutiliza una ruta que ya existiera en el volumen temporal.
+// Escuchar sólo recupera un socket propio inactivo y verificado después de un cierre abrupto.
 func Escuchar(dir string, c *Control) (func(), error) {
 	path, err := ruta(dir)
 	if err != nil {
 		return nil, err
 	}
-	if err = os.Mkdir(dir, 0700); err != nil {
+	limpiar, err := preparar(dir, path)
+	if err != nil {
 		return nil, err
 	}
 	l, err := net.Listen("unix", path)
 	if err != nil {
-		_ = os.Remove(dir)
+		limpiar()
 		return nil, err
 	}
-	cerrar := func() { _ = l.Close(); _ = os.Remove(dir) }
+	cerrar := func() { _ = l.Close(); limpiar() }
 	if err = os.Chmod(path, 0600); err != nil {
+		cerrar()
+		return nil, err
+	}
+	if err = marcar(dir, path); err != nil {
 		cerrar()
 		return nil, err
 	}

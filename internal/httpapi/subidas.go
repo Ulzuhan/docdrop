@@ -78,10 +78,15 @@ func (s *Server) subir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	id, err := store.NuevoID()
+	if err != nil {
+		errorJSON(w, http.StatusInternalServerError, "Upload failed")
+		return
+	}
 	// Se aparta el sitio bajo el candado y se transmite FUERA de él. Se aparta
 	// lo que el cliente declara; si no declara nada, lo que quepa, que es la
 	// opción conservadora.
-	reservado := s.almacen.Reservar(func(disponible int64) int64 {
+	reservado := s.almacen.ReservarFlujo(id, func(disponible int64) int64 {
 		if disponible <= 0 {
 			return 0
 		}
@@ -100,13 +105,8 @@ func (s *Server) subir(w http.ResponseWriter, r *http.Request) {
 	}
 	// Pase lo que pase. Si no se suelta, el hueco queda apartado para siempre y
 	// la instancia se va quedando sin sitio sola.
-	defer s.almacen.Soltar(reservado)
+	defer s.almacen.CerrarFlujo(id)
 
-	id, err := store.NuevoID()
-	if err != nil {
-		errorJSON(w, http.StatusInternalServerError, "Upload failed")
-		return
-	}
 	if err := s.almacen.CrearEntrada(id); err != nil {
 		errorJSON(w, http.StatusInternalServerError, "Upload failed")
 		return
@@ -267,10 +267,11 @@ func (s *Server) iniciarTroceada(w http.ResponseWriter, r *http.Request) {
 		s.invitados.Anotar(invitado.Token)
 	}
 	escribirJSON(w, http.StatusOK, map[string]any{
-		"uploadId":   sesion.ID,
-		"chunkSize":  sesion.ChunkSize,
-		"totalParts": sesion.TotalParts,
-		"received":   []int{},
+		"uploadId":         sesion.ID,
+		"sessionExpiresAt": sesion.SessionExpiresAt,
+		"chunkSize":        sesion.ChunkSize,
+		"totalParts":       sesion.TotalParts,
+		"received":         []int{},
 	})
 }
 
@@ -283,7 +284,7 @@ func (s *Server) iniciarTroceada(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sesionDeSubida(w http.ResponseWriter, r *http.Request, comprobarCaducidad bool) *uploads.Sesion {
 	id := r.PathValue("uploadId")
 	sesion := s.subidas.Leer(id)
-	if sesion == nil {
+	if sesion == nil || sesion.ID != id || !s.subidas.SinFicha(id) {
 		errorJSON(w, http.StatusNotFound, "Upload session not found")
 		return nil
 	}
@@ -379,7 +380,26 @@ func (s *Server) cancelarTroceada(w http.ResponseWriter, r *http.Request) {
 	if sesion == nil {
 		return
 	}
-	if err := s.subidas.Abortar(sesion.ID); err != nil {
+	var err error
+	if visto := r.Header.Get("X-DocDrop-Confirmed-Bytes"); visto != "" {
+		n, parseErr := strconv.ParseInt(visto, 10, 64)
+		if parseErr != nil || n < 0 || n > sesion.Size {
+			errorJSON(w, http.StatusBadRequest, "Invalid confirmed size")
+			return
+		}
+		err = s.subidas.AbortarSiCoincide(sesion.ID, n)
+	} else {
+		err = s.subidas.Abortar(sesion.ID)
+	}
+	if err != nil {
+		if errorEs(err, uploads.ErrProgreso) {
+			errorJSON(w, http.StatusConflict, "Upload in progress or changed")
+			return
+		}
+		if errorEs(err, uploads.ErrFinalizada) {
+			errorJSON(w, http.StatusNotFound, "Upload session not found")
+			return
+		}
 		errorJSON(w, http.StatusInternalServerError, "Could not cancel the upload")
 		return
 	}
@@ -426,7 +446,7 @@ func (s *Server) subirTrozo(w http.ResponseWriter, r *http.Request) {
 	// convierte el reenvío en idempotente de verdad: si mientras se esperaba
 	// otra petición dejó el trozo puesto y verificado, éste no lo reescribe —da
 	// igual que traiga bytes distintos o un checksum que no cuadre—.
-	if sesion = s.subidas.Leer(sesion.ID); sesion == nil {
+	if sesion = s.subidas.Leer(sesion.ID); sesion == nil || !s.subidas.SinFicha(sesion.ID) {
 		errorJSON(w, http.StatusNotFound, "Upload session not found")
 		return
 	}
@@ -525,6 +545,14 @@ func (s *Server) completarTroceada(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.drenaje.Actividad()
 	meta, faltan, err := s.subidas.Completar(sesion)
+	if errorEs(err, uploads.ErrFinalizada) {
+		errorJSON(w, http.StatusNotFound, "Upload session not found")
+		return
+	}
+	if errorEs(err, uploads.ErrTamano) {
+		errorJSON(w, http.StatusConflict, "Inconsistent upload size")
+		return
+	}
 	if errorEs(err, uploads.ErrFaltanPartes) {
 		escribirJSON(w, http.StatusConflict, map[string]any{"error": "Missing parts", "missing": faltan})
 		return

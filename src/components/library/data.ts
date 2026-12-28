@@ -4,6 +4,7 @@ import { fileKind } from "@/lib/file-kind";
 import type { FileInfo, StorageInfo } from "@/lib/api";
 import { entradaLlavero, type EntradaLlavero } from "@/lib/e2ee-client";
 import { claveDesdeFragmento } from "@/lib/e2ee";
+import type { PendingUpload } from "@/lib/resume";
 import type { QueueItem } from "@/lib/upload-queue";
 import type { RecipientFile } from "@/lib/recipient";
 
@@ -35,8 +36,14 @@ export type StoredFile = FileInfo & {
   burnedAt?: number;
   burnedReason?: "expired" | "exhausted";
 };
-export type Capacity = StorageInfo & { maxFileBytes: number; reservedBytes: number };
-export type Snapshot = { files: StoredFile[]; history: StoredFile[]; storage: Capacity };
+export type Capacity = StorageInfo & {
+  maxFileBytes: number;
+  reservedBytes: number;
+  partialBytes?: number;
+  availableBytes?: number;
+  diskLimited?: boolean;
+};
+export type Snapshot = { files: StoredFile[]; history: StoredFile[]; storage: Capacity; pendingUploads?: PendingUpload[] };
 export type Item = {
   info?: StoredFile;
   fragment?: string;
@@ -146,7 +153,15 @@ export const soon = (item: Item, now: number) => live(item, now) && item.end - n
 export const shareable = (item: Item, now: number) => !item.locked && live(item, now);
 export const usage = (items: Item[], now: number) =>
   items.reduce((n, x) => n + (live(x, now) ? x.size : 0), 0);
-export const reserved = (jobs: Job[]) => jobs.reduce((n, j) => n + j.item.size, 0);
+// Chunked reservations are already in usedBytes. Streaming reservations aren't.
+export function capacityParts(storage: Capacity, personal = 0) {
+  const occupied = storage.usedBytes + storage.reservedBytes;
+  const reserved = (storage.partialBytes ?? 0) + storage.reservedBytes;
+  const other = Math.max(0, occupied - reserved - personal);
+  const remaining = Math.max(0, storage.totalBytes - occupied);
+  const available = Math.max(0, Math.min(remaining, storage.availableBytes ?? remaining));
+  return { occupied, reserved, other, available, unavailable: remaining - available };
+}
 export const nameOf = (x: Item, t: T) => (x.locked ? t("lockedName") : x.name);
 export function status(x: Item, now: number): Key {
   if (usedUp(x)) return "exhausted";
@@ -165,6 +180,10 @@ const fmt = (lang: Locale, n: number) => {
   }
   return f.format(n);
 };
+export function binarySize(n: number, lang: Locale) {
+  const k = n >= 1024 ** 3 ? 3 : n >= 1024 ** 2 ? 2 : n >= 1024 ? 1 : 0;
+  return fmt(lang, n / 1024 ** k) + " " + (lang === "fr" ? ["o", "Kio", "Mio", "Gio"] : ["B", "KiB", "MiB", "GiB"])[k];
+}
 export function bytes(n: number, lang: Locale) {
   const k = n >= GB ? 3 : n >= MB ? 2 : n >= 1000 ? 1 : 0;
   return (

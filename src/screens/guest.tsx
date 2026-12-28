@@ -33,7 +33,7 @@ export function GuestPage() {
   // Mid-upload expiry or revocation: the guest gets told, not bounced to a
   // sign-in they have no account for.
   const onUnauthorized = useCallback(() => setInvalid(true), []);
-  const { recoverable, items, enqueue, cancel, retry, remove, clearFinished } = useUploadQueue({
+  const { recoverable, items, enqueue, cancel, retry, remove, discard, clearFinished } = useUploadQueue({
     account: "guest:" + token,
     ttlHours: GUEST_UPLOAD_TTL_HOURS,
     maxDownloads: 0,
@@ -104,7 +104,14 @@ export function GuestPage() {
                   items={items}
                   onCancel={cancel}
                   onRetry={retry}
-                  onRemove={remove}
+                  onRemove={async key => {
+                    const item = items.find(item => item.key === key);
+                    if (!item?.ticket) return remove(key);
+                    const ticket = { ...item.ticket, checkpoint: { ...item.ticket.checkpoint, confirmed: item.confirmed } };
+                    if (window.confirm(t("discardQuestion")) && !(await discard(ticket))) {
+                      window.alert(t("discardFailed"));
+                    }
+                  }}
                   onClearFinished={clearFinished}
                   guestMode
                 />
