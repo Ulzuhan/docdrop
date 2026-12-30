@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/Ulzuhan/docdrop/internal/sessioncheck"
 )
 
 // La lista de revocación: quién dejó de tener acceso, y desde cuándo.
@@ -30,9 +32,22 @@ import (
 // impedir nada, porque la cookie a la que se refería habría caducado igual.
 const vidaRevocacion = 25 * time.Hour
 
+// ModoAccount se configura al arrancar, antes de aceptar peticiones.
+func (r *Revocaciones) ModoAccount() {
+	r.strict = &sessioncheck.Ledger{Path: r.ruta, Now: r.ahora, Lifetime: vidaRevocacion}
+}
+
+func (r *Revocaciones) CookieRevocada(token string) (bool, error) {
+	if r.strict == nil {
+		return false, nil
+	}
+	return r.strict.Revoked(sessioncheck.CookieMark(token), 0)
+}
+
 type Revocaciones struct {
-	ruta  string
-	ahora func() time.Time
+	strict *sessioncheck.Ledger
+	ruta   string
+	ahora  func() time.Time
 
 	mu      sync.Mutex
 	memoria map[string]int64
@@ -84,6 +99,9 @@ func (r *Revocaciones) podar() {
 // tiene que poder responder que no se ha atendido, para que lo reintente. Una
 // revocación que se pierde en silencio es peor que no tener revocación.
 func (r *Revocaciones) Revocar(identificador string) error {
+	if r.strict != nil {
+		return r.strict.Revoke(identificador)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cargar()
@@ -113,6 +131,10 @@ func (r *Revocaciones) Revocar(identificador string) error {
 // RevocadaDespuesDe dice si esta persona estaba revocada cuando se emitió esa
 // sesión.
 func (r *Revocaciones) RevocadaDespuesDe(identificador string, emitidaEn int64) bool {
+	if r.strict != nil {
+		v, err := r.strict.Revoked(identificador, emitidaEn)
+		return v || err != nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.cargar()

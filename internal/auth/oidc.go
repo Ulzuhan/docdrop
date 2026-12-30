@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Ulzuhan/docdrop/internal/sessioncheck"
 )
 
 type Config struct {
@@ -244,6 +246,7 @@ func (d *Discovery) URLAutorizacion(ctx context.Context, cfg *Config, estado, de
 }
 
 type Identidad struct {
+	SID   string `json:"-"`
 	Sub   string
 	Email string
 	Name  *string
@@ -317,7 +320,7 @@ func (d *Discovery) Canjear(ctx context.Context, cfg *Config, codigo, verificado
 			return Identidad{}, err
 		}
 	}
-	id := Identidad{Sub: info.Sub, Email: info.Email}
+	id := Identidad{Sub: info.Sub, Email: info.Email, SID: sessioncheck.SessionID(tok.AccessToken, info.Sub, cfg.ClientID)}
 	if nombre := info.Name; nombre != "" {
 		id.Name = &nombre
 	} else if info.PreferredUsername != "" {
