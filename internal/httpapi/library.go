@@ -18,9 +18,8 @@ type libraryFile = store.LibraryFile
 
 func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	user := s.usuarioActual(r)
+	user := s.exigirSesion(w, r)
 	if user == nil {
-		errorJSON(w, 401, "Unauthorized")
 		return
 	}
 	owner := "user:" + user.ID
@@ -64,9 +63,8 @@ func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) favorite(w http.ResponseWriter, r *http.Request) {
-	user := s.usuarioActual(r)
+	user := s.exigirSesion(w, r)
 	if user == nil {
-		errorJSON(w, 401, "Unauthorized")
 		return
 	}
 	if !s.mutacionDelMismoOrigen(r) {
@@ -92,9 +90,8 @@ func (s *Server) favorite(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	user := s.usuarioActual(r)
+	user := s.exigirSesion(w, r)
 	if user == nil {
-		errorJSON(w, 401, "Unauthorized")
 		return
 	}
 	if !s.mutacionDelMismoOrigen(r) {

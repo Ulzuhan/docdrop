@@ -23,6 +23,7 @@ import (
 	"github.com/Ulzuhan/docdrop/internal/auth"
 	"github.com/Ulzuhan/docdrop/internal/drain"
 	"github.com/Ulzuhan/docdrop/internal/httpapi"
+	"github.com/Ulzuhan/docdrop/internal/sessioncheck"
 	"github.com/Ulzuhan/docdrop/internal/store"
 	"github.com/Ulzuhan/docdrop/internal/uploads"
 )
@@ -119,6 +120,14 @@ func piezas() (*store.Store, *httpapi.Server, error) {
 		}
 		datos = filepath.Join(cwd, ".docdrop-uploads")
 	}
+	checks, err := sessioncheck.FromEnv("DOCDROP")
+	if err != nil {
+		return nil, nil, err
+	}
+	oidc := auth.DesdeEntorno()
+	if checks != nil && oidc == nil {
+		return nil, nil, sessioncheck.ErrUnavailable
+	}
 	almacen, err := store.Open(store.Config{
 		Dir:      datos,
 		MaxFile:  bytes("DOCDROP_MAX_FILE_BYTES", store.PorDefectoMaxFichero),
@@ -131,6 +140,9 @@ func piezas() (*store.Store, *httpapi.Server, error) {
 	invitados := auth.NuevosInvitados(datos, nil)
 	cuentas := auth.NuevasCuentas(datos, nil)
 	revocaciones := auth.NuevasRevocaciones(datos, nil)
+	if checks != nil {
+		revocaciones.ModoAccount()
+	}
 	subidas := uploads.Nuevo(almacen, bytes("DOCDROP_CHUNK_BYTES", uploads.TrozoPorDefecto), invitados.DuenoDe)
 
 	// Cookies Secure salvo que se pida lo contrario a mano. La versión de Node
@@ -138,7 +150,6 @@ func piezas() (*store.Store, *httpapi.Server, error) {
 	// puede decidir si una cookie de sesión viaja en claro.
 	seguras := strings.TrimSpace(os.Getenv("DOCDROP_INSECURE_COOKIES")) != "1"
 	sesiones := auth.NuevasSesiones(os.Getenv("DOCDROP_SESSION_SECRET"), auth.TTLDeEntorno(), seguras, revocaciones, nil)
-	oidc := auth.DesdeEntorno()
 
 	// Sin cliente OIDC o sin secreto de firma no hay forma de entrar — y, a
 	// diferencia del viejo modo de contraseña, tampoco hay forma de caer a un
@@ -153,6 +164,7 @@ func piezas() (*store.Store, *httpapi.Server, error) {
 
 	servidor := httpapi.Nuevo(httpapi.Piezas{
 		Cfg: httpapi.Config{
+			SessionCheck:      checks,
 			PublicHost:        entorno("DOCDROP_PUBLIC_HOST", ""),
 			EnrollURL:         urlValida(entorno("DOCDROP_ENROLL_URL", "")),
 			AccountURL:        urlValida(entorno("DOCDROP_ACCOUNT_URL", "")),

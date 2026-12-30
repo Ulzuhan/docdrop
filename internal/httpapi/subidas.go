@@ -281,14 +281,14 @@ func (s *Server) iniciarTroceada(w http.ResponseWriter, r *http.Request) {
 // dos enlaces de invitado el segundo escribía el trozo 0 del fichero que estaba
 // subiendo el primero. Mismo 404 que si no existiera: quien no es de aquí no
 // tiene por qué enterarse de que hay algo.
-func (s *Server) sesionDeSubida(w http.ResponseWriter, r *http.Request, comprobarCaducidad bool) *uploads.Sesion {
+func (s *Server) sesionDeSubida(w http.ResponseWriter, r *http.Request, credenciales []string, comprobarCaducidad bool) *uploads.Sesion {
 	id := r.PathValue("uploadId")
 	sesion := s.subidas.Leer(id)
 	if sesion == nil || sesion.ID != id || !s.subidas.SinFicha(id) {
 		errorJSON(w, http.StatusNotFound, "Upload session not found")
 		return nil
 	}
-	if !esDueno(sesion.Owner, s.credencialesDe(r)) {
+	if !esDueno(sesion.Owner, credenciales) {
 		errorJSON(w, http.StatusNotFound, "Upload session not found")
 		return nil
 	}
@@ -304,10 +304,11 @@ func (s *Server) sesionDeSubida(w http.ResponseWriter, r *http.Request, comproba
 // Esto es lo que hace posible reanudar: el cliente pregunta qué trozos llegaron
 // y manda sólo los que faltan, en vez de empezar de cero tras un corte de red.
 func (s *Server) estadoTroceada(w http.ResponseWriter, r *http.Request) {
-	if !s.exigirAccesoSubida(w, r) {
+	credenciales := s.exigirAccesoSubida(w, r)
+	if credenciales == nil {
 		return
 	}
-	sesion := s.sesionDeSubida(w, r, true)
+	sesion := s.sesionDeSubida(w, r, credenciales, true)
 	if sesion == nil {
 		return
 	}
@@ -373,10 +374,11 @@ func (s *Server) verificarParte(w http.ResponseWriter, r *http.Request, sesion *
 
 // DELETE /api/upload/{uploadId} — cancela y borra lo subido hasta ahora.
 func (s *Server) cancelarTroceada(w http.ResponseWriter, r *http.Request) {
-	if !s.exigirAccesoSubida(w, r) {
+	credenciales := s.exigirAccesoSubida(w, r)
+	if credenciales == nil {
 		return
 	}
-	sesion := s.sesionDeSubida(w, r, false)
+	sesion := s.sesionDeSubida(w, r, credenciales, false)
 	if sesion == nil {
 		return
 	}
@@ -414,7 +416,8 @@ func (s *Server) cancelarTroceada(w http.ResponseWriter, r *http.Request) {
 // Es idempotente: reenviar un trozo ya recibido contesta 200 sin volver a
 // escribirlo, que es lo que hace seguro reintentar cuando la red falla.
 func (s *Server) subirTrozo(w http.ResponseWriter, r *http.Request) {
-	if !s.exigirAccesoSubida(w, r) {
+	credenciales := s.exigirAccesoSubida(w, r)
+	if credenciales == nil {
 		return
 	}
 	// Cupo generoso: una subida grande son cientos de trozos legítimos.
@@ -422,7 +425,7 @@ func (s *Server) subirTrozo(w http.ResponseWriter, r *http.Request) {
 		demasiadas(w, res)
 		return
 	}
-	sesion := s.sesionDeSubida(w, r, true)
+	sesion := s.sesionDeSubida(w, r, credenciales, true)
 	if sesion == nil {
 		return
 	}
@@ -536,10 +539,11 @@ func (s *Server) completarTroceada(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, http.StatusForbidden, "Cross-origin request refused")
 		return
 	}
-	if !s.exigirAccesoSubida(w, r) {
+	credenciales := s.exigirAccesoSubida(w, r)
+	if credenciales == nil {
 		return
 	}
-	sesion := s.sesionDeSubida(w, r, true)
+	sesion := s.sesionDeSubida(w, r, credenciales, true)
 	if sesion == nil {
 		return
 	}

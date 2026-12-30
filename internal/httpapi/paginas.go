@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Ulzuhan/docdrop/internal/sessioncheck"
 	"github.com/Ulzuhan/docdrop/internal/web"
 )
 
@@ -90,7 +91,11 @@ func (s *Server) canonica(ruta string) string {
 // de entrada, que para un desconocido es una puerta cerrada sin explicación de
 // lo que hay detrás.
 func (s *Server) paginaInicio(w http.ResponseWriter, r *http.Request) {
-	u := s.usuarioActual(r)
+	u, err := s.usuarioActual(r)
+	if err != nil {
+		sessioncheck.RetryPage(w, r, "DocDrop")
+		return
+	}
 	if r.URL.Query().Get("sso") == "1" {
 		if u != nil {
 			http.Redirect(w, r, "/", http.StatusFound)

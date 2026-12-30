@@ -15,12 +15,14 @@ import (
 
 	"github.com/Ulzuhan/docdrop/internal/auth"
 	"github.com/Ulzuhan/docdrop/internal/drain"
+	"github.com/Ulzuhan/docdrop/internal/sessioncheck"
 	"github.com/Ulzuhan/docdrop/internal/store"
 	"github.com/Ulzuhan/docdrop/internal/uploads"
 	"github.com/Ulzuhan/docdrop/internal/web"
 )
 
 type Config struct {
+	SessionCheck      *sessioncheck.Client
 	PublicHost        string
 	EnrollURL         string
 	AccountURL        string

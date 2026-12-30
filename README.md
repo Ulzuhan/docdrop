@@ -365,3 +365,15 @@ Node/npm, Playwright and browsers belong to build/test environments only.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Optional checks with KaiCorp Account
+
+Set `DOCDROP_ACCOUNT_SESSION_SOCKET` to the absolute path of this
+tool's private `check.sock`. Configure OIDC with the registered client UUID
+and mount only the `docdrop` channel directory read-only. Leave this
+variable unset on standalone installations.
+
+The first activation requires signing in again with Account. Subsequent
+private requests check the exact provider session. If Account is temporarily
+unavailable, retry later. Revocation does not erase previously downloaded
+data or cancel work already authorized.
