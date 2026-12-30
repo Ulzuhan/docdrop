@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.8.0 — 2026-12-30
+
+- When the Account channel is configured, check the individual session before each private operation. Sign in once to replace an older session.
+- Keep transfer links and upload data. Retry a private request when the check becomes available again.
+
 ## 3.7.0 — 2026-12-28
 
 - Resume incomplete uploads from Transfers in English, Spanish, French and German. Choose the original file to verify saved chunks. Encrypted uploads still require the original browser key.
