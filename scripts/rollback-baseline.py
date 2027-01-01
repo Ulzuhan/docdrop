@@ -30,8 +30,14 @@ class Refused(RuntimeError):
 
 
 def baseline(path=CONFIG):
-    if path == CONFIG and not path.exists():
-        return resolve()
+    data = resolve() if path == CONFIG and not path.exists() else reviewed(path)
+    # Earlier releases cannot check a browser session with Account.
+    if version(data["version"]) < version("3.8.0"):
+        raise Refused("Account session checks require rollback to 3.8.0 or later")
+    return data
+
+
+def reviewed(path):
     data = json.loads(path.read_text())
     if (set(data) != {"version", "digest", "source", "run", "attempt", "store_contract"}
             or not re.fullmatch(r"3\.\d+\.\d+", data.get("version", ""))
@@ -44,8 +50,8 @@ def baseline(path=CONFIG):
     return data
 
 
-def image(path=CONFIG):
-    return IMAGE + "@" + baseline(path)["digest"]
+def image(data):
+    return IMAGE + "@" + data["digest"]
 
 
 def version(text):
@@ -257,7 +263,7 @@ def main():
     data = baseline()
     if args.action == "verify":
         verify(data)
-    print(image())
+    print(image(data))
 
 
 if __name__ == "__main__":
