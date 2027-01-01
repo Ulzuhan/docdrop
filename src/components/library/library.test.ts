@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { bySection, clearFilters, fileURL, fromInfo, shareable, visible, type StoredFile } from "./data";
+import { binarySize, capacityParts, bySection, clearFilters, fileURL, fromInfo, shareable, visible, type StoredFile } from "./data";
 import { bundleKeys, bundleURL, keyFromURL } from "./links";
 import { translate, terms } from "./copy";
 
@@ -79,4 +79,14 @@ it("matches full recovery links to one origin and file only", () => {
   expect(keyFromURL(url.replace("drop.", "other."), l)).toBeNull();
   expect(keyFromURL(url.split("#")[0], l)).toBeNull();
   expect(keyFromURL(url + "x", l)).toBeNull();
+});
+
+it("counts partial files once, adds direct writes and respects physical space", () => {
+  const storage = { totalBytes: 20, maxFileBytes: 10, usedBytes: 9, partialBytes: 4, reservedBytes: 3 };
+  expect(capacityParts(storage, 2)).toEqual({ occupied: 12, reserved: 7, other: 3, available: 8, unavailable: 0 });
+  expect(capacityParts({ ...storage, availableBytes: 1 }, 2).unavailable).toBe(7);
+  expect(capacityParts({ ...storage, usedBytes: 21 }).available).toBe(0);
+  expect(capacityParts({ ...storage, availableBytes: 50 }).available).toBe(8);
+  expect(binarySize(10 * 1024 ** 3, "es")).toBe("10 GiB");
+  expect(binarySize(20 * 1024 ** 3, "fr")).toBe("20 Gio");
 });

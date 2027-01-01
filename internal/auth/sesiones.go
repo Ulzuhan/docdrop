@@ -16,8 +16,8 @@ import (
 //
 // La sesión es una cookie firmada (HMAC-SHA256) sin estado en el servidor, pero
 // nombra a un usuario. Cambiar DOCDROP_SESSION_SECRET sigue revocándolas todas
-// de golpe. La baja de una cuenta en el proveedor surte efecto cuando caduca
-// esta cookie corta; no hay introspección OIDC por petición.
+// de golpe. En modo Account, httpapi comprueba además la sesión del
+// proveedor antes de conceder acceso, incluso si la cookie no ha caducado.
 //
 // El formato de la cookie NO cambia con el port: con el mismo secreto, una
 // sesión abierta contra Node sigue valiendo contra Go y al revés. Es parte de
@@ -68,6 +68,7 @@ func (s *Sesiones) firmar(carga string) string {
 }
 
 type cargaSesion struct {
+	SID string `json:"sid,omitempty"`
 	UID string `json:"uid"`
 	IAT int64  `json:"iat"`
 	Exp int64  `json:"exp"`
@@ -76,12 +77,14 @@ type cargaSesion struct {
 // Crear acuña la cookie de una persona. `iat` es lo que permite revocar sin
 // guardar sesiones: la lista de revocación dice desde cuándo dejó de valer lo
 // de alguien, y sin saber cuándo se emitió esta cookie no se puede comparar.
-func (s *Sesiones) Crear(uid string) string {
+func (s *Sesiones) Crear(uid string) string { return s.CrearVinculada(uid, "") }
+
+func (s *Sesiones) CrearVinculada(uid, sid string) string {
 	if !s.Configurado() {
 		return ""
 	}
 	ahora := s.ahora()
-	datos, err := json.Marshal(cargaSesion{UID: uid, IAT: ahora.UnixMilli(), Exp: ahora.Add(s.ttl).UnixMilli()})
+	datos, err := json.Marshal(cargaSesion{UID: uid, SID: sid, IAT: ahora.UnixMilli(), Exp: ahora.Add(s.ttl).UnixMilli()})
 	if err != nil {
 		return ""
 	}

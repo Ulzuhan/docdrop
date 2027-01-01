@@ -18,7 +18,7 @@ export async function scopeFor(account: string) {
 }
 
 // Neither an invitation nor an account address belongs in a storage key.
-export function markerFor(scope: string, file: File, encrypted: boolean, hours: number, limit: number) {
+export function markerFor(scope: string, file: Pick<File, "name" | "type" | "size" | "lastModified">, encrypted: boolean, hours: number, limit: number) {
   if (!scope) return "";
   return scope + JSON.stringify([file.name, file.type, file.size, file.lastModified, encrypted, hours, limit]);
 }
@@ -31,7 +31,7 @@ export function readMarker(key: string, encrypted?: boolean): Checkpoint | undef
     const value: Checkpoint = JSON.parse(raw);
     if (!/^[a-f0-9]{12,64}$/.test(value.id) || !Number.isFinite(value.created) ||
         !Number.isSafeInteger(value.confirmed) || value.confirmed < 0) return;
-    if (value.created + day < Date.now()) {
+    if (value.created + day <= Date.now()) {
       localStorage.removeItem(key);
       return;
     }
@@ -86,4 +86,55 @@ export function forgetLegacy(file: File, id: string, fragment?: string) {
     localStorage.removeItem(upload);
     if (fragment) localStorage.removeItem(key);
   } catch { /* Storage unavailable. */ }
+}
+
+/** The server never receives a key or an encrypted file's original name. */
+export interface PendingUpload {
+  id: string;
+  name?: string;
+  size: number;
+  confirmedBytes: number;
+  sessionExpiresAt: number;
+  ttlHours: number;
+  maxDownloads: number;
+  encrypted: boolean;
+  active: boolean;
+}
+
+export interface LocalResume {
+  marker: string;
+  checkpoint: Checkpoint;
+  name: string;
+  type: string;
+  size: number;
+  encrypted: boolean;
+  hours: number;
+  limit: number;
+}
+
+export async function localResumes(account: string): Promise<Map<string, LocalResume>> {
+  const scope = await scopeFor(account);
+  const found = new Map<string, LocalResume>();
+  if (!scope) return found;
+  try {
+    for (const marker of Object.keys(localStorage)) {
+      if (!marker.startsWith(scope)) continue;
+      try {
+        const [name, type, size, modified, encrypted, hours, limit] = JSON.parse(marker.slice(scope.length));
+        if (typeof name !== "string" || typeof type !== "string" || typeof encrypted !== "boolean" ||
+            !Number.isSafeInteger(size) || size < 0 || !Number.isFinite(modified) ||
+            !Number.isSafeInteger(hours) || !Number.isSafeInteger(limit)) continue;
+        const checkpoint = readMarker(marker, encrypted);
+        if (checkpoint) found.set(checkpoint.id, { marker, checkpoint, name, type, size, encrypted, hours, limit });
+      } catch { /* Ignore one unreadable entry, keep the rest. */ }
+    }
+  } catch { /* Browser storage disabled. Server-side reservations remain visible. */ }
+  return found;
+}
+
+export function matchesOriginal(file: File, session: PendingUpload, local?: LocalResume) {
+  if (session.encrypted && (!local?.checkpoint.fragment || !local.encrypted || local.checkpoint.id !== session.id)) return false;
+  if (local && (file.name !== local.name || file.size !== local.size ||
+    (session.encrypted && (file.type || "application/octet-stream") !== (local.type || "application/octet-stream")))) return false;
+  return session.encrypted || (file.size === session.size && (!!local || file.name === session.name));
 }

@@ -82,7 +82,7 @@ desplazamiento.
 | `/api/upload` | POST | sesión o invitado | 200, 400 (sin cuerpo / sin `x-filename` / mal codificado / fichero vacío), 403 (origen), 401, 413, 429, 507 |
 | `/api/upload/init` | POST | sesión o invitado | 200, 400 (JSON inválido, sin `filename`, `size` no entero positivo), 401, 413, 429, 507 |
 | `/api/upload/{id}` | GET | dueño de la subida | 200, 404 (ajeno o inexistente), 410 (caducada), 401 |
-| `/api/upload/{id}` | DELETE | dueño de la subida | 200, 404, 401 |
+| `/api/upload/{id}` | DELETE | dueño de la subida | 200, 400 (progreso inválido), 401, 404, 409 (subida activa o modificada) |
 | `/api/upload/{id}/part/{n}` | PUT | dueño de la subida | 200 (también `alreadyReceived`), 400 (índice, cuerpo vacío, trozo corto), 404, 410, 413, 422 (hash), 429 |
 | `/api/upload/{id}/complete` | POST | dueño de la subida | 200, 403 (origen), 404, 409 (`missing`), 410 |
 | `/api/download/{id}` | GET | público | 200, 206, 404, 410, 416, 429 |
@@ -114,13 +114,26 @@ inexistente: estos endpoints no deben servir para averiguar qué hay.
 
 ### Controles de la biblioteca
 
-- `GET /api/library` devuelve `files`, `history` y `storage`. Excluye los
+- `GET /api/library` devuelve `files`, `history`, `storage` y `pendingUploads`. Excluye los
   ficheros sin dueño o de otra cuenta. El historial conserva la vigencia de las
   lápidas existentes. El índice en memoria se invalida con las escrituras y
   sólo sirve para listar. La respuesta privada usa `ETag`, `If-None-Match`
   y la hora del servidor en `X-DocDrop-Now`. El panel envía la referencia
   `X-DocDrop-Account` para detectar cambios de cuenta entre pestañas. Una
   referencia válida nunca sustituye a la cookie.
+- `pendingUploads` contiene sólo las sesiones de la cuenta autenticada. Cada fila
+  indica `id`, `size`, `confirmedBytes`, `sessionExpiresAt`, `ttlHours`,
+  `maxDownloads`, `encrypted` y `active`. Sólo se incluye `name` en claro para
+  ficheros sin cifrar. `active` refleja el uso del candado al consultar y puede
+  cambiar entre peticiones. Las invitaciones carecen de listado.
+- El inicio y la consulta de subida informan de `sessionExpiresAt` en milisegundos.
+  `GET /api/upload/{id}?verify=n` calcula el SHA-256 de la parte confirmada.
+  El cliente compara las partes anteriores y los reenvíos con `alreadyReceived`.
+  Un `DELETE` con `X-DocDrop-Confirmed-Bytes` sólo descarta si la sesión sigue
+  disponible, sin operación en curso y con el progreso observado. El cliente
+  conserva su clave en caso de conflicto. La forma antigua sin cabecera sigue
+  admitida para los clientes anteriores. Una ficha publicada impide borrar el
+  fichero mediante la ruta de subida.
 - `favorite` recibe el booleano `favorite`. `policy` requiere los enteros
   `ifExpiresAt`, `ifMaxDownloads`, `ttlHours` y `maxDownloads`. Cero horas
   conserva la fecha. El límite de cero indica descargas ilimitadas. Una
@@ -164,14 +177,26 @@ descuido del port: es lo que hace 2.3.1, y las suites lo comprueban. Igual con
 ## 3. Contabilidad
 
 - Una descarga cuenta **al entregar el último byte**, no al pedirla.
-- Una petición en vuelo ocupa plaza contra el límite (TTL 2 h).
+- Una respuesta HTTP abierta ocupa plaza hasta liquidarse, incluso durante más
+  de dos horas. Una plaza huérfana sin petición viva caduca a las dos horas.
+  Si el tamaño del fichero difiere de la ficha se rechaza la descarga sin consumir plaza.
 - Las continuaciones por rango son gratis sólo para un cliente que ya pagó una
   descarga completa (clave `id\0cliente`, TTL 1 h), apuntadas **después** de
   contabilizar.
 - La vista previa (`?inline=1`, tipos seguros, SVG excluido) ni cuenta ni
   registra continuación.
 - La cuota se reserva bajo candado, se transfiere fuera y se suelta siempre.
-- Plazas, continuaciones y reservas viven en memoria y se pierden al reiniciar.
+- Las plazas, las continuaciones y las reservas de subidas directas viven en
+  memoria. Las subidas por bloques conservan su tamaño y sus marcadores en el
+  volumen hasta completar, descartar o retirar la sesión caducada.
+- En `storage`, `usedBytes` ya incluye `partialBytes` (sesiones por bloques).
+  `reservedBytes` suma aparte las subidas directas, sin volver a contar lo
+  escrito. `availableBytes` es el menor entre cuota restante y espacio físico
+  disponible tras descontar los bytes prometidos pendientes de asignación y
+  el margen. `diskLimited` advierte de un límite adicional del disco. No
+  se expone el tamaño del volumen. La lectura puede reutilizar un recuento de
+  hasta cinco segundos. Cada nueva reserva vuelve a medir bajo el candado.
+  Se mantiene el contrato anterior de `/api/files`.
 
 ### Vistas previas de texto y ZIP
 
@@ -304,12 +329,14 @@ contestaba antes a quien copió mal un enlace.
 | Carreras entre peticiones: dos escrituras del mismo trozo, reenvío rechazado, completar y cancelar con un trozo en vuelo, cierres simultáneos | `go test -race ./internal/httpapi` (`carreras_test.go`) |
 | Barrido: sesión realmente abandonada, fichero terminado con restos, y completar o cancelar mientras el barrido espera el candado | `go test -race ./internal/uploads` |
 | ZIP con un fichero más corto que su ficha, y truncado a mitad de envío | `go test ./internal/httpapi` (`zip_test.go`) |
+| Volumen escaso, reserva mixta, barrido de una subida larga, descarte condicional y reserva de descarga prolongada | `go test -race ./internal/store ./internal/uploads ./internal/httpapi` |
+| Tamaño cifrado, recuperación local, aislamiento por cuenta y pausa durante el inicio | `npm run test:unit` |
 | Almacén, cuota, lápidas, concurrencia | `go test ./internal/store` |
 | Subidas troceadas y barrido | `go test ./internal/uploads` |
 | Parada con transferencias en vuelo | `go test ./cmd/docdrop` |
 | Biblioteca, favoritos, procedencia, límites, contadores y revocación tras reiniciar | `go test ./internal/store` (`library_test.go`) |
 | Aislamiento de cuentas, acceso de invitados, caducidad y permisos de cada enlace de grupo | `go test ./internal/httpapi` (`library_test.go`) |
-| Recorrido de navegador, invitados, enlaces de grupo, vistas previas y descarga descifrada en flujo | `scripts/test-navegador.sh` (91 comprobaciones), contra el binario y contra la imagen |
+| Recorrido de navegador, invitados, enlaces de grupo, vistas previas y descarga descifrada en flujo | `scripts/test-navegador.sh` (101 comprobaciones), contra el binario y contra la imagen |
 | Node 2.3.1 → Go → el mismo Node | `scripts/test-compatibilidad.sh` (55 comprobaciones) |
 | Uso de memoria acotado | 1 GiB de ida y vuelta contra el binario: RSS 11,6 → 12,9 MB, SHA-256 idéntico, rango de 500 MB exacto |
 

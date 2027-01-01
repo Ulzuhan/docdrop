@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Ulzuhan/docdrop/internal/auth"
+	"github.com/Ulzuhan/docdrop/internal/sessioncheck"
 	"github.com/Ulzuhan/docdrop/internal/store"
 )
 
@@ -36,25 +37,48 @@ func accountMarker(uid string) string {
 
 // usuarioActual mira la cookie y BUSCA la ficha en disco: una cuenta borrada
 // deja de funcionar en el acto, no cuando caduque su cookie.
-func (s *Server) usuarioActual(r *http.Request) *auth.Usuario {
+func (s *Server) usuarioActual(r *http.Request) (*auth.Usuario, error) {
 	c, err := r.Cookie(auth.CookieSesion)
 	if err != nil {
-		return nil
+		return nil, nil
+	}
+	if s.cfg.SessionCheck != nil {
+		if revoked, err := s.rev.CookieRevocada(c.Value); err != nil || revoked {
+			return nil, err
+		}
 	}
 	uid := s.sesiones.UsuarioDe(c.Value)
 	if uid == "" {
-		return nil
+		return nil, nil
 	}
 	if expected := r.Header.Get("X-DocDrop-Account"); expected != "" && expected != accountMarker(uid) {
-		return nil
+		return nil, nil
 	}
-	return s.cuentas.PorID(uid)
+	u := s.cuentas.PorID(uid)
+	if u == nil {
+		return nil, nil
+	}
+	ok, err := s.cfg.SessionCheck.CheckCookie(r.Context(), u.OidcSub, c.Value)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return u, nil
+}
+
+func noDisponible(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Retry-After", "2")
+	errorJSON(w, http.StatusServiceUnavailable, "Session verification unavailable")
 }
 
 // Leer la identidad una sola vez por operación evita una segunda resolución
 // sin usuario si otra pestaña cierra la sesión entre las dos lecturas.
 func (s *Server) exigirSesion(w http.ResponseWriter, r *http.Request) *auth.Usuario {
-	u := s.usuarioActual(r)
+	u, err := s.usuarioActual(r)
+	if err != nil {
+		noDisponible(w)
+		return nil
+	}
 	if u == nil {
 		errorJSON(w, http.StatusUnauthorized, "Unauthorized")
 	}
@@ -86,12 +110,17 @@ func (s *Server) invitadoDe(r *http.Request) *auth.Enlace {
 
 // exigirAccesoSubida autoriza una subida: la sesión del dueño o un token de
 // invitado vivo. El dueño de la sesión de subida se comprueba aparte.
-func (s *Server) exigirAccesoSubida(w http.ResponseWriter, r *http.Request) bool {
-	if s.usuarioActual(r) != nil || s.invitadoDe(r) != nil {
-		return true
+func (s *Server) exigirAccesoSubida(w http.ResponseWriter, r *http.Request) []string {
+	credenciales, err := s.credencialesDe(r)
+	if len(credenciales) != 0 {
+		return credenciales
 	}
-	errorJSON(w, http.StatusUnauthorized, "Unauthorized")
-	return false
+	if err != nil {
+		noDisponible(w)
+	} else {
+		errorJSON(w, http.StatusUnauthorized, "Unauthorized")
+	}
+	return nil
 }
 
 // credencialesDe devuelve TODAS las credenciales que trae la petición:
@@ -115,15 +144,16 @@ func (s *Server) exigirAccesoSubida(w http.ResponseWriter, r *http.Request) bool
 // Quien lleva las dos credenciales tiene las dos: puede seguir su propia subida
 // venga por donde venga. Lo que sigue sin poder hacer, que es lo que esta
 // comprobación protege, es tocar la subida de otro.
-func (s *Server) credencialesDe(r *http.Request) []string {
+func (s *Server) credencialesDe(r *http.Request) ([]string, error) {
 	var credenciales []string
-	if u := s.usuarioActual(r); u != nil {
+	u, err := s.usuarioActual(r)
+	if u != nil {
 		credenciales = append(credenciales, "user:"+u.ID)
 	}
 	if g := s.invitadoDe(r); g != nil {
 		credenciales = append(credenciales, "guest:"+g.Token)
 	}
-	return credenciales
+	return credenciales, err
 }
 
 // esDueno dice si quien llama puede tocar ESTA subida.
@@ -160,7 +190,12 @@ type estadoLogin struct {
 // esto pasa antes de saber quién pregunta.
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	siguiente := auth.SafeNext(r.URL.Query().Get("next"))
-	if s.usuarioActual(r) != nil {
+	u, err := s.usuarioActual(r)
+	if err != nil {
+		noDisponible(w)
+		return
+	}
+	if u != nil {
 		http.Redirect(w, r, siguiente, http.StatusFound)
 		return
 	}
@@ -230,13 +265,25 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		fallo()
 		return
 	}
+	active, err := s.cfg.SessionCheck.NewSession(ctx, identidad.Sub, identidad.SID)
+	if err != nil {
+		noDisponible(w)
+		return
+	}
+	if !active {
+		fallo()
+		return
+	}
+	if s.cfg.SessionCheck == nil {
+		identidad.SID = ""
+	}
 	usuario, err := s.cuentas.Registrar(identidad)
 	if err != nil {
 		avisar("[oidc callback] no se pudo guardar la cuenta: %v", err)
 		fallo()
 		return
 	}
-	token := s.sesiones.Crear(usuario.ID)
+	token := s.sesiones.CrearVinculada(usuario.ID, identidad.SID)
 	if token == "" {
 		fallo()
 		return
@@ -273,6 +320,13 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, s.sesiones.CookieBorrada())
+	if c, e := r.Cookie(auth.CookieSesion); e == nil && s.cfg.SessionCheck != nil {
+		revoked, err := s.rev.CookieRevocada(c.Value)
+		if err != nil || (!revoked && s.sesiones.UsuarioDe(c.Value) != "" && s.rev.Revocar(sessioncheck.CookieMark(c.Value)) != nil) {
+			noDisponible(w)
+			return
+		}
+	}
 
 	siguiente := "/?signed_out=1"
 	if s.cfg.OIDC != nil {

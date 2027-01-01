@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -17,19 +18,34 @@ import (
 // Lo que una petición en vuelo SÍ ocupa es su plaza contra el límite: mientras
 // se está enviando la última descarga permitida, una segunda petición se
 // rechaza. Si no, dos personas abriendo el enlace a la vez se llevarían las dos
-// un fichero que permitía una. La plaza caduca sola, para que una conexión
-// atascada para siempre no bloquee el enlace para siempre.
+// un fichero que permitía una. Una petición HTTP viva conserva la plaza hasta
+// liquidar la respuesta. Las huérfanas siguen caducando a las dos horas.
 
 const vidaPlaza = 2 * time.Hour
 
-type plaza struct{ en time.Time }
+type plaza struct {
+	en  time.Time
+	fin <-chan struct{}
+}
+
+func (p *plaza) activa() bool {
+	if p.fin == nil {
+		return false
+	}
+	select {
+	case <-p.fin:
+		return false
+	default:
+		return true
+	}
+}
 
 // enVuelo cuenta las plazas vivas de un id y purga las caducadas.
 // Se llama con vueloMu tomado.
 func (s *Store) enVuelo(id string, ahora time.Time) int {
 	vivas := s.vuelo[id][:0]
 	for _, p := range s.vuelo[id] {
-		if ahora.Sub(p.en) < vidaPlaza {
+		if ahora.Sub(p.en) < vidaPlaza || p.activa() {
 			vivas = append(vivas, p)
 		}
 	}
@@ -57,6 +73,12 @@ type Reclamo struct {
 // vistas previas y las continuaciones por rango, que pertenecen a una descarga
 // que ya se contó por su cuenta.
 func (s *Store) Reclamar(id string, contar bool) (*Reclamo, error) {
+	return s.ReclamarDurante(context.Background(), id, contar)
+}
+
+// ReclamarDurante conserva sólo la señal de fin, sin retener la petición.
+// El servidor limita el tiempo total y llama a Hecho incluso tras un corte.
+func (s *Store) ReclamarDurante(ctx context.Context, id string, contar bool) (*Reclamo, error) {
 	soltar := s.candados.tomar(id)
 	defer soltar()
 
@@ -80,7 +102,7 @@ func (s *Store) Reclamar(id string, contar bool) (*Reclamo, error) {
 		s.vueloMu.Unlock()
 		return nil, ErrAgotado
 	}
-	sitio := &plaza{en: ahora}
+	sitio := &plaza{en: ahora, fin: ctx.Done()}
 	s.vuelo[id] = append(s.vuelo[id], sitio)
 	s.vueloMu.Unlock()
 

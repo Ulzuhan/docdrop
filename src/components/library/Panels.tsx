@@ -219,6 +219,7 @@ export function Confirm({ files, remove, close }: Closing & { files: Item[]; rem
   );
 }
 export function Queue({
+  hasSaved,
   model: m,
   changeJob,
   cancelJob,
@@ -228,6 +229,7 @@ export function Queue({
   query,
   clearSearch,
 }: {
+  hasSaved: boolean;
   model: Model;
   changeJob: (j: Job) => void;
   cancelJob: (j: Job) => void;
@@ -252,7 +254,7 @@ export function Queue({
           .filter((item): item is Item => !!item && live(item, now) && matches(item));
   const waiting = m.jobs.filter((j) => matches(j.item));
   if (!waiting.length && !done.length)
-    return <Empty section="transfers" filtered={!!query} clear={clearSearch} />;
+    return hasSaved ? null : <Empty section="transfers" filtered={!!query} clear={clearSearch} />;
   return (
     <div className="queue-view">
       {!!waiting.length && <p className="dd-hint">{t("queueHint")}</p>}
@@ -272,13 +274,13 @@ export function Queue({
                 <span>
                   {stopped ? <TriangleAlert /> : running ? <ArrowLeftRight /> : <Clock3 />}
                   {t(
-                    j.transfer.finishing ? "finishing" : j.transfer.resumed && running ? "resumed" : j.state,
+                    j.transfer.verifying ? "verifying" : j.transfer.finishing ? "finishing" : j.transfer.resumed && running ? "resumed" : j.state,
                   )}
                 </span>
                 <span>
                   {bytes(j.progress * x.size, lang)} / {bytes(x.size, lang)}
                 </span>
-                {running && <span>{bytes(j.speed, lang)}/s</span>}
+                {running && !j.transfer.verifying && <span>{bytes(j.speed, lang)}/s</span>}
               </div>
             </div>
             <div className="job-actions">
@@ -293,11 +295,11 @@ export function Queue({
               )}
               {!running && (
                 <IconButton
-                  label={t(j.state === "waiting" ? "pause" : "stop")}
+                  label={t(j.state === "waiting" ? "pause" : j.transfer.ticket ? "discard" : "stop")}
                   className="job-cancel"
                   onClick={() => cancelJob(j)}
                 >
-                  {j.state === "waiting" ? <Pause /> : <X />}
+                  {j.state === "waiting" ? <Pause /> : j.transfer.ticket ? <Trash2 /> : <X />}
                 </IconButton>
               )}
             </div>

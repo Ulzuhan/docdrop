@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.8.0 — 2026-12-30
+
+- When the Account channel is configured, check the individual session before each private operation. Sign in once to replace an older session.
+- Keep transfer links and upload data. Retry a private request when the check becomes available again.
+
+## 3.7.0 — 2026-12-28
+
+- Resume incomplete uploads from Transfers in English, Spanish, French and German. Choose the original file to verify saved chunks. Encrypted uploads still require the original browser key.
+- Show reserved and available space separately and account for simultaneous uploads and limited disk space without counting partial files twice.
+- Retry stalled chunks, guard against duplicate uploads across tabs and check for progress from another device before discarding a transfer.
+- Preserve active downloads and their limits during long transfers, interrupted requests and cleanup. Recover the private maintenance socket after an abrupt stop when its identity can be verified.
+- Keep existing files, links, counters and the on-disk format. No data migration is required.
+
 ## 3.6.5 — 2026-12-27
 
 - Keep search and transfer actions in place when switching applications. Support keyboard navigation and carry language and appearance to the next product.

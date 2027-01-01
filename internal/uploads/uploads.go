@@ -269,7 +269,19 @@ func (g *Gestor) Crear(e Entrada) (*Sesion, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(partes, 0o750); err != nil {
+	// El directorio es exclusivo de este intento. Un error al truncar o
+	// guardar la sesión no debe dejar una reserva inaccesible.
+	base := filepath.Dir(partes)
+	if err := os.Mkdir(base, 0o750); err != nil {
+		return nil, err
+	}
+	publicada := false
+	defer func() {
+		if !publicada {
+			_ = g.s.BorrarEntrada(id)
+		}
+	}()
+	if err := os.Mkdir(partes, 0o750); err != nil {
 		return nil, err
 	}
 	blob, err := g.s.RutaBlob(id)
@@ -290,6 +302,7 @@ func (g *Gestor) Crear(e Entrada) (*Sesion, error) {
 	if err := g.escribirSesion(ses); err != nil {
 		return nil, err
 	}
+	publicada = true
 	g.s.InvalidarUsado()
 	return ses, nil
 }
@@ -303,29 +316,38 @@ func (g *Gestor) escribirSesion(ses *Sesion) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(ruta, datos, 0o640)
+	tmp := ruta + ".tmp"
+	if err := os.WriteFile(tmp, datos, 0o640); err != nil {
+		return err
+	}
+	return os.Rename(tmp, ruta)
 }
 
 // PartesRecibidas son los índices de los trozos que ya han llegado.
 func (g *Gestor) PartesRecibidas(id string) []int {
+	indices, _ := g.partesRecibidas(id)
+	return indices
+}
+
+func (g *Gestor) partesRecibidas(id string) ([]int, error) {
 	dir, err := g.dirPartes(id)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	entradas, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	indices := make([]int, 0, len(entradas))
 	for _, e := range entradas {
 		n, err := strconv.Atoi(e.Name())
-		if err != nil || n < 0 {
+		if err != nil || n < 0 || !e.Type().IsRegular() || strconv.Itoa(n) != e.Name() {
 			continue
 		}
 		indices = append(indices, n)
 	}
 	sort.Ints(indices)
-	return indices
+	return indices, nil
 }
 
 func (g *Gestor) MarcarParte(id string, indice int) error {
@@ -341,8 +363,8 @@ func (g *Gestor) ParteRecibida(id string, indice int) bool {
 	if err != nil {
 		return false
 	}
-	_, err = os.Stat(filepath.Join(dir, strconv.Itoa(indice)))
-	return err == nil
+	info, err := os.Lstat(filepath.Join(dir, strconv.Itoa(indice)))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // RangoParte es el trozo del fichero final que ocupa un índice.
@@ -357,6 +379,8 @@ func TamanoParte(s *Sesion, indice int) int64 {
 	return fin - inicio
 }
 
+var ErrFinalizada = errors.New("subida finalizada")
+var ErrTamano = errors.New("tamaño de subida incoherente")
 var ErrFaltanPartes = errors.New("faltan trozos")
 
 // Completar cierra la subida: comprueba que están todos los trozos, escribe la
@@ -375,6 +399,9 @@ func (g *Gestor) Completar(ses *Sesion) (*store.Meta, []int, error) {
 		return m, nil, nil
 	}
 
+	if !g.SinFicha(ses.ID) || g.Leer(ses.ID) == nil {
+		return nil, nil, ErrFinalizada
+	}
 	recibidas := map[int]bool{}
 	for _, i := range g.PartesRecibidas(ses.ID) {
 		recibidas[i] = true
@@ -398,6 +425,9 @@ func (g *Gestor) Completar(ses *Sesion) (*store.Meta, []int, error) {
 		return nil, nil, err
 	}
 
+	if !info.Mode().IsRegular() || info.Size() != ses.Size {
+		return nil, nil, ErrTamano
+	}
 	ahora := g.s.Ahora()
 	// El dueño de la sesión, resuelto al terminar: `user:<id>` se queda tal
 	// cual; `guest:<token>` pasa a ser de quien emitió el enlace. Una sesión sin
@@ -449,6 +479,44 @@ func (g *Gestor) Abortar(id string) error {
 		return nil
 	}
 	defer g.exclusivo(id)()
+	return g.abortar(id, -1)
+}
+
+// AbortarSiCoincide evita descartar desde una vista antigua lo que otro
+// dispositivo está enviando. La comprobación y el borrado comparten candado.
+func (g *Gestor) AbortarSiCoincide(id string, confirmado int64) error {
+	if !store.IDValido(id) || confirmado < 0 {
+		return ErrProgreso
+	}
+	b := g.tomar(id)
+	defer g.soltar(id)
+	if !b.rw.TryLock() {
+		return ErrProgreso
+	}
+	defer b.rw.Unlock()
+	return g.abortar(id, confirmado)
+}
+
+var ErrProgreso = errors.New("la subida sigue activa o ha cambiado")
+
+func (g *Gestor) abortar(id string, confirmado int64) error {
+	// Completar puede haber ganado el candado mientras DELETE esperaba.
+	if !g.SinFicha(id) {
+		return ErrFinalizada
+	}
+	ses := g.Leer(id)
+	if ses == nil {
+		if confirmado >= 0 {
+			return ErrFinalizada
+		}
+		return nil
+	}
+	if confirmado >= 0 {
+		n, err := g.confirmados(ses)
+		if err != nil || n != confirmado {
+			return ErrProgreso
+		}
+	}
 	return g.s.BorrarEntrada(id)
 }
 
@@ -533,7 +601,7 @@ func (g *Gestor) retirarSiSigueAbandonada(id string) bool {
 	if ses == nil || ses.SessionExpiresAt >= g.s.Ahora().UnixMilli() {
 		return false
 	}
-	if g.s.LeerMeta(id) != nil {
+	if !g.SinFicha(id) {
 		// Subida terminada cuya limpieza no llegó a completarse: se quitan los
 		// restos y se deja el fichero en paz.
 		g.quitarRestos(id)

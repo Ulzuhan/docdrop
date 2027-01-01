@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { forgetLegacy, legacyMarker, forgetMarker, hasPending, markerFor, readMarker, scopeFor, writeMarker } from "./resume";
+import { localResumes, matchesOriginal, type PendingUpload, forgetLegacy, legacyMarker, forgetMarker, hasPending, markerFor, readMarker, scopeFor, writeMarker } from "./resume";
 
 const file = new File(["sample"],"demo.txt",{lastModified:2500, type:"text/plain"});
 const record = {id:"123456789abc",fragment:"A".repeat(43),confirmed:4,created:Date.now()};
@@ -59,4 +59,32 @@ it("keeps v3.3.2 entries until the matching file and encryption key finish", () 
   forgetLegacy(file,record.id,record.fragment);
   expect(localStorage.getItem(upload)).toBeNull();
   expect(localStorage.getItem(key)).toBeNull();
+});
+
+it("only associates a matching account, transfer and browser key", async () => {
+  const account = "user:local";
+  const scope = await scopeFor(account);
+  const key = markerFor(scope, file, true, 24, 3);
+  writeMarker(key, record);
+  writeMarker(scope + "bad-metadata", record);
+  writeMarker(markerFor(scope, file, true, 6, 0), { ...record, id: "f".repeat(18), fragment: "lost" });
+  writeMarker(markerFor(scope, file, true, 1, 0), { ...record, id: "d".repeat(18), created: Date.now() - 86400000 });
+  expect((await localResumes("user:other")).size).toBe(0);
+  const rows = await localResumes(account);
+  expect([...rows.keys()]).toEqual([record.id]);
+  const entry = rows.get(record.id);
+  const pending: PendingUpload = {
+    id: record.id, encrypted: true, size: 180, confirmedBytes: 4, sessionExpiresAt: record.created + 86400000,
+    maxDownloads: 3, ttlHours: 24, active: false,
+  };
+  expect(matchesOriginal(file, pending)).toBe(false);
+  expect(matchesOriginal(file, pending, entry)).toBe(true);
+  expect(matchesOriginal(file, { ...pending, id: "0".repeat(12) }, entry)).toBe(false);
+  const other = new File(["sample"], file.name, { type: "application/octet-stream" });
+  expect(matchesOriginal(other, pending, entry)).toBe(false);
+  const plain = { ...pending, size: file.size, name: file.name, encrypted: false };
+  expect(matchesOriginal(other, plain)).toBe(true);
+  expect(matchesOriginal(new File(["sample"], "other.txt"), plain)).toBe(false);
+  vi.stubGlobal("localStorage", undefined);
+  expect((await localResumes(account)).size).toBe(0);
 });

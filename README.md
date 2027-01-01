@@ -223,17 +223,27 @@ Availability also depends on browser codecs and file contents.
 
 ## Large files and transfer correctness
 
-The default limits are **10 GiB per file** and **20 GiB total**. The browser
-sends one file at a time on coarse pointers and two on desktop. Each can send
-two 32 MiB parts in parallel. Pause a file and resume it from the queue.
-After closing the tab, use the same browser profile, account or guest link,
-original file and link settings within 24 hours. Keep local site data intact.
+The default limits are **10 GiB per file** and **20 GiB total**, including
+encryption overhead. A desktop can send two files with two parts each. A touch
+device sends one part of one file at a time. Parts default to 32 MiB.
 
-The browser checks saved ranges against the owner's session before sending
-missing parts. Old v3.3.2 uploads retain their server-side settings. The
-server only hashes the bytes it already stores, which are ciphertext for
-encrypted uploads. A temporary status error leaves the checkpoint intact.
-If the final response is lost the client checks for an existing file.
+An upload reserves its full size. Storage shows your active files, other data
+on the shared volume and reservations. On Linux and macOS, new admissions also
+respect free disk space after outstanding allocations and a small safety margin.
+Other accounts' names and individual transfers stay private.
+
+Pause and resume in the queue. After closing the tab, sign in with the same
+account, open **Transfers** and choose the original file within 24 hours of
+starting the upload. DocDrop keeps the original expiration and download limit.
+A plain upload can continue on another device. Encrypted uploads need the key
+in the original browser profile. Guest senders should reopen the same invitation
+in that profile and select the same file with the same settings. Keep site data
+intact. Discarding a partial upload frees its reservation and loses its progress.
+
+The browser checks every saved part before sending missing parts. It also checks
+duplicate part receipts. Only ciphertext reaches the server for encrypted files.
+A temporary status error leaves the checkpoint intact. If the final response
+is lost the client checks for an existing file without spending a download.
 
 For downloads managed by DocDrop, keep the tab open to pause and resume.
 After a network interruption the page can retry up to three times and then
@@ -355,3 +365,15 @@ Node/npm, Playwright and browsers belong to build/test environments only.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+## Optional checks with KaiCorp Account
+
+Set `DOCDROP_ACCOUNT_SESSION_SOCKET` to the absolute path of this
+tool's private `check.sock`. Configure OIDC with the registered client UUID
+and mount only the `docdrop` channel directory read-only. Leave this
+variable unset on standalone installations.
+
+The first activation requires signing in again with Account. Subsequent
+private requests check the exact provider session. If Account is temporarily
+unavailable, retry later. Revocation does not erase previously downloaded
+data or cancel work already authorized.

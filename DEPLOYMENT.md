@@ -10,7 +10,7 @@ DocDrop debe ejecutarse como **una sola instancia** detrás de un proxy TLS. La 
 
 Desde la 3.0.0 la imagen **no lleva Node**: es un binario de Go con la interfaz embebida, corre como uid 1001 y pesa unos 26 MB. El arranque es el propio binario; si venías de una versión anterior con `command: [... exec node start.js]`, hay que cambiarlo por `exec docdrop`.
 
-El contenedor corre sin root y con un volumen persistente en `/data`. Los límites predeterminados son 10 GB por fichero y 20 GB en total (`DOCDROP_MAX_FILE_BYTES`, `DOCDROP_MAX_TOTAL_BYTES`); la tabla completa de variables está en el README. HTTPS no es opcional en la práctica: el cifrado en el navegador, el service worker de la descarga en flujo y la verificación de integridad de trozos usan APIs que solo existen en contextos seguros.
+El contenedor corre sin root y con un volumen persistente en `/data`. Los límites predeterminados son 10 GiB por fichero y 20 GiB en total (`DOCDROP_MAX_FILE_BYTES`, `DOCDROP_MAX_TOTAL_BYTES`); la tabla completa de variables está en el README. HTTPS no es opcional en la práctica: el cifrado en el navegador, el service worker de la descarga en flujo y la verificación de integridad de trozos usan APIs que solo existen en contextos seguros.
 
 ## Datos, copias y recuperación
 
@@ -19,6 +19,14 @@ El contenedor corre sin root y con un volumen persistente en `/data`. Los límit
 El directorio de datos también contiene las fichas locales de usuario y los enlaces de invitado. El servidor barre cada hora ficheros caducados, agotados y subidas abandonadas; una descarga agotada deja una lápida siete días para poder responder «max downloads reached» en vez de un 404 ambiguo. Supervisa espacio libre, reinicios del servicio y fallos de la limpieza — y avisa antes de que el sistema de ficheros del volumen se acerque al lleno, porque la cuota acota lo almacenado pero no protege al resto del disco.
 
 Evita logs de URL completos y no añadas analítica de terceros: la llave nunca llega en la petición (los navegadores no envían el fragmento), pero los ids de descarga son capacidades de 72 bits y un log que los recoja es una lista de puertas.
+
+### Espacio disponible
+
+Cada subida por bloques reserva su tamaño completo. Si queda incompleta, la sesión caduca a las 24 horas y la reserva se libera en el siguiente barrido. Las subidas directas con longitud desconocida apartan hasta el máximo permitido mientras llega el cuerpo. La biblioteca separa ambos importes del resto de datos.
+
+En Linux y macOS se consulta el espacio libre para el proceso, se descuentan los bytes aún pendientes de asignación y se guarda como margen el 1 % de la cuota con un máximo de 64 MiB. Si la medición falla, se rechazan nuevas reservas hasta recuperar la lectura. Otros sistemas conservan el límite lógico. El cálculo es preventivo. Otros procesos pueden ocupar el volumen después de admitir una subida.
+
+Si el panel informa de un límite físico, revisa el espacio libre del volumen y las reservas activas. Usa la acción de descarte de la cuenta para liberar una subida abandonada. El barrido general respeta los flujos directos, las sesiones y las fichas ilegibles. Una ficha dañada requiere revisión antes de retirar datos.
 
 ## Lo que se le exige al proxy de delante
 
@@ -52,9 +60,11 @@ Se esperan las subidas, verificaciones de trozos, descargas por rango o completa
 
 ## Parada directa y recuperación
 
+En Linux y macOS, el binario mantiene un bloqueo exclusivo sobre el directorio privado de control y registra la identidad del socket en `.docdrop-socket`. Al arrancar tras un cierre abrupto recupera únicamente su propio socket inactivo verificado. Un directorio desconocido, un socket ajeno o un bloqueo ocupado detienen el arranque. Comprueba qué proceso está vivo antes de intervenir y utiliza un directorio temporal nuevo si hace falta. Conserva el volumen de datos intacto.
+
 Al recibir la señal de parada el servicio **cierra la admisión**, deja un margen corto a lo que esté a punto de terminar y después **corta** las transferencias en curso de forma controlada. No las espera, y no puede: una subida de varios gigas dura horas y ninguna ventana de parada razonable la cubre.
 
-Una subida troceada puede continuar por los trozos que falten y una descarga puede continuar por rango. Una subida directa interrumpida debe repetirse. Lo que sí está garantizado es que una transferencia cortada deja el almacén como si no hubiera existido: la descarga **no cuenta**, suelta su plaza contra el límite, el trozo a medias **no queda marcado** como recibido, y la reserva de espacio se libera. Hay regresiones deterministas para los cuatro casos.
+Una subida troceada conserva su reserva y sus bloques confirmados. El bloque cortado queda pendiente y al reanudar se comprueban los anteriores. Una subida directa interrumpida debe repetirse y al cerrarse libera la reserva en memoria. Los directorios huérfanos se retiran en el barrido una vez transcurrida una hora. Una descarga cortada libera la plaza sin incrementar el contador y puede continuar por rango mientras el enlace sea válido.
 
 El presupuesto total es de 8 segundos (`DOCDROP_SHUTDOWN_MS`) y cabe dentro de los 10 que concede Docker por defecto. Si se alarga `stop_grace_period`, hay que alargar también esa variable; al revés, acortar el margen del contenedor sin acortar el presupuesto deja al servicio sin tiempo de soltar lo que tiene puesto.
 
@@ -122,7 +132,19 @@ despliega por sí misma. Véase [registro de limpieza](docs/CLEANUP-2026-09-08.m
 
 ## Release automática semanal
 
-Los lunes a las 14:17 UTC, `release-auto.yml` mira qué ha entrado en `main` desde
+El primer intento programado indica en el resumen la demora aproximada
+respecto al lunes a las 14:17 UTC. Antes de repetir una ejecución compara
+la hora de creación del evento con la hora de inicio del trabajo.
+
+Solo `release` puede abrir una PR. Con una política `manual` válida y un
+motivo en `release/deploy.json`, un cambio de imagen devuelve `manual` y
+explica la revisión pendiente. `skip` indica por qué se omite la entrega.
+Ninguno de estos resultados solicita un token de escritura. Un ensayo
+explícito comprueba el acceso de lectura. Una política inválida o un
+control fallido siguen dando error. Antes de etiquetar se comprueba la
+política del commit de la versión y de la punta de `main` descargada.
+
+`release-auto.yml` mira qué ha entrado en `main` desde
 el último tag. Hay release si se cumple todo esto:
 
 - cada commit es una actualización que Renovate mergeó solo tras el CI

@@ -18,9 +18,8 @@ type libraryFile = store.LibraryFile
 
 func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	user := s.usuarioActual(r)
+	user := s.exigirSesion(w, r)
 	if user == nil {
-		errorJSON(w, 401, "Unauthorized")
 		return
 	}
 	owner := "user:" + user.ID
@@ -43,9 +42,8 @@ func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 	sort.SliceStable(history, func(i, j int) bool { return history[i].BurnedAt > history[j].BurnedAt })
 	// The clock is transmitted separately. Unchanged private snapshots
 	// do not cross the network or get re-parsed by the browser every poll.
-	payload, err := json.Marshal(map[string]any{"files": active, "history": history, "storage": map[string]any{
-		"usedBytes": s.almacen.Usado(), "totalBytes": s.almacen.MaxTotal(), "reservedBytes": s.almacen.Reservados(), "maxFileBytes": s.almacen.MaxFichero(),
-	}})
+	space := s.almacen.Capacidad()
+	payload, err := json.Marshal(map[string]any{"files": active, "history": history, "storage": space, "pendingUploads": s.subidas.ResumenDe(space.Sesiones, owner)})
 	if err != nil {
 		errorJSON(w, 500, "Could not load library")
 		return
@@ -65,9 +63,8 @@ func (s *Server) library(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) favorite(w http.ResponseWriter, r *http.Request) {
-	user := s.usuarioActual(r)
+	user := s.exigirSesion(w, r)
 	if user == nil {
-		errorJSON(w, 401, "Unauthorized")
 		return
 	}
 	if !s.mutacionDelMismoOrigen(r) {
@@ -93,9 +90,8 @@ func (s *Server) favorite(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) policy(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	user := s.usuarioActual(r)
+	user := s.exigirSesion(w, r)
 	if user == nil {
-		errorJSON(w, 401, "Unauthorized")
 		return
 	}
 	if !s.mutacionDelMismoOrigen(r) {

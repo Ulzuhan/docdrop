@@ -25,11 +25,11 @@ import {
   type Model,
   sections,
   types,
-  reserved,
+  binarySize,
+  capacityParts,
   type Capacity,
   usage,
   bySection,
-  bytes,
 } from "./data";
 import { icons, Thumbnail } from "./Art";
 import { IconButton } from "./Control";
@@ -59,14 +59,15 @@ function categories(items: Item[], now: number) {
   return Array.from(amounts, ([kind, amount]) => ({ kind, amount })).sort((a, b) => b.amount - a.amount);
 }
 function Buckets({ breakdown, storage }: { breakdown: ReturnType<typeof categories>; storage: Capacity }) {
+  const personal = breakdown.reduce((total, b) => total + b.amount, 0);
+  const { other, reserved, unavailable } = capacityParts(storage, personal);
   return (
     <div className="buckets" aria-hidden="true">
       {[
-        ...breakdown,
-        {
-          kind: "pending",
-          amount: Math.max(0, storage.usedBytes - breakdown.reduce((total, b) => total + b.amount, 0)),
-        },
+        { kind: "mine", amount: personal },
+        { kind: "shared", amount: other },
+        { kind: "pending", amount: reserved },
+        { kind: "unavailable", amount: unavailable },
       ].map(({ kind, amount }) =>
         amount > 0 ? (
           <i
@@ -123,7 +124,8 @@ export function Side({
   const nav = (s: Section) => (
     <NavButton key={s} section={s} active={section} total={total} select={select} />
   );
-  const { usedBytes: occupied, totalBytes: CAP } = m.storage;
+  const { totalBytes: CAP } = m.storage;
+  const { occupied, available } = capacityParts(m.storage);
   const job = m.jobs.find((j) => j.state === "running") || m.jobs[0];
   return (
     <aside className="side">
@@ -174,8 +176,8 @@ export function Side({
           <ChevronRight />
         </strong>
         <Buckets breakdown={categories(m.items, now)} storage={m.storage} />
-        <span>{t("used", { size: bytes(occupied, lang), max: bytes(CAP, lang) })}</span>
-        {occupied > CAP * 0.95 && CAP > 0 && (
+        <span>{t("used", { size: binarySize(occupied, lang), max: binarySize(CAP, lang) })}</span>
+        {available < CAP * 0.05 && CAP > 0 && (
           <em>
             <TriangleAlert />
             {t("nearFull")}
@@ -226,7 +228,7 @@ export function MobileNav({ section, select, total, more }: { more: () => void }
 }
 export function SpaceOverview({
   items,
-  jobs,
+  hasTransfers,
   now,
   choose,
   selected,
@@ -236,27 +238,45 @@ export function SpaceOverview({
   storage: Capacity;
   showQueue: () => void;
   items: Item[];
-  jobs: Job[];
+  hasTransfers: boolean;
   now: number;
   choose: (kind: (typeof types)[number]) => void;
   selected: string;
 }) {
   const lang = useLang(),
     t = useT(),
-    { usedBytes: space, totalBytes: CAP } = storage;
+    { totalBytes: CAP } = storage;
+  const personal = usage(items, now);
+  const { occupied, reserved, other, available, unavailable } = capacityParts(storage, personal);
   const breakdown = categories(items, now);
   return (
     <section className="space-inspect">
       <div className="space-total">
         <span>
-          <strong>{bytes(space, lang)}</strong> / {bytes(CAP, lang)}
+          <strong>{binarySize(occupied, lang)}</strong> / {binarySize(CAP, lang)}
         </span>
-        <span className={space > 0.95 * CAP ? "warn" : ""}>
-          {t("free", { size: bytes(Math.max(CAP - space, 0), lang) })}
+        <span className={available < 0.05 * CAP ? "warn" : ""}>
+          {t("free", { size: binarySize(available, lang) })}
         </span>
       </div>
       <Buckets breakdown={breakdown} storage={storage} />
-      <p className="dd-hint">{t("personal", { size: bytes(usage(items, now), lang) })}</p>
+      <dl className="space-metrics">
+        <div data-kind="mine"><dt>{t("mine")}</dt><dd>{binarySize(personal, lang)}</dd></div>
+        <div data-kind="shared"><dt>{t("othersStored")}</dt><dd>{binarySize(other, lang)}</dd></div>
+        <div data-kind="pending"><dt>{t("reservations")}</dt><dd>{binarySize(reserved, lang)}</dd></div>
+        {storage.diskLimited && <div data-kind="unavailable">
+          <dt>{t("limitedSpace")}</dt><dd>{binarySize(unavailable, lang)}</dd>
+        </div>}
+      </dl>
+      <div className="space-advice">
+        <p className="dd-hint">{t("spaceHint")}</p>
+        {hasTransfers && <button type="button" className="dd-btn" onClick={showQueue}>
+          <ArrowLeftRight />{t("showQueue")}<ChevronRight />
+        </button>}
+      </div>
+      {storage.diskLimited && <p className="dd-hint warn disk-warning" role="status">
+        <TriangleAlert />{t("diskWarning")}
+      </p>}
       <div className="space-colors">
         {breakdown.map(({ kind, amount }) => {
           const Icon = icons[kind];
@@ -270,18 +290,10 @@ export function SpaceOverview({
             >
               <Icon />
               {t(kind)}
-              <b>{bytes(amount, lang)}</b>
+              <b>{binarySize(amount, lang)}</b>
             </button>
           );
         })}
-        {!!jobs.length && (
-          <button type="button" data-kind="pending" onClick={showQueue} title={t("showQueue")}>
-            <ArrowLeftRight />
-            {t("transfers")}
-            <b>{bytes(reserved(jobs), lang)}</b>
-            <ChevronRight />
-          </button>
-        )}
       </div>
     </section>
   );

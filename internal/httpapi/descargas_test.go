@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
+	"time"
 )
 
 // Un rango inválido ni reserva plaza ni habilita descargas gratis.
@@ -183,4 +185,72 @@ type respuestaCortada struct{ *httptest.ResponseRecorder }
 func (w *respuestaCortada) Write(p []byte) (int, error) {
 	n, _ := w.ResponseRecorder.Write(p[:min(len(p), 4096)])
 	return n, io.ErrClosedPipe
+}
+
+func TestDescargaNoEntregaNiCuentaUnBlobDeTamanoIncorrecto(t *testing.T) {
+	b := nuevoBanco(t)
+	id := b.fichero(t, 15, 1)
+	ruta, _ := b.almacen.RutaBlob(id)
+	for _, n := range []int64{9, 20} {
+		if err := os.Truncate(ruta, n); err != nil {
+			t.Fatal(err)
+		}
+		for _, rango := range []string{"", "bytes=3-"} {
+			res, _ := b.descargar(t, id, "2.3.4.5", rango)
+			if res.StatusCode != http.StatusNotFound || b.contador(t, id) != 0 ||
+				b.almacen.TransferenciaReanudada(id, "2.3.4.5") {
+				t.Fatalf("se entregaron datos que no coinciden con la ficha: %d", res.StatusCode)
+			}
+		}
+	}
+	if err := os.Truncate(ruta, 15); err != nil {
+		t.Fatal(err)
+	}
+	res, n := b.descargar(t, id, "2.3.4.5", "")
+	if res.StatusCode != http.StatusOK || n != 15 || b.contador(t, id) != 1 {
+		t.Fatalf("la reparación no dejó recuperar el archivo, %d %d", res.StatusCode, n)
+	}
+}
+
+type respuestaDeTresHoras struct {
+	*httptest.ResponseRecorder
+	durante func()
+}
+
+func (w *respuestaDeTresHoras) Write(p []byte) (int, error) {
+	if w.durante != nil {
+		w.durante()
+		w.durante = nil
+	}
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestUltimaDescargaLentaSigueReservada(t *testing.T) {
+	for _, zip := range []bool{false, true} {
+		b := nuevoBanco(t)
+		id := b.fichero(t, 12000, 1)
+		m := b.almacen.LeerMeta(id)
+		m.ExpiresAt = b.reloj.Add(12 * time.Hour).UnixMilli()
+		if err := b.almacen.EscribirMeta(m); err != nil {
+			t.Fatal(err)
+		}
+		path := "/api/download/" + id
+		if zip {
+			path = "/api/zip?ids=" + id
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		r := httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx)
+		w := &respuestaDeTresHoras{httptest.NewRecorder(), func() {
+			b.reloj = b.reloj.Add(3 * time.Hour)
+			if extra, err := b.almacen.Reclamar(id, true); err == nil {
+				_ = extra.Hecho(false)
+				t.Errorf("se prestó la última plaza con la respuesta en curso, ZIP=%t", zip)
+			}
+		}}
+		ConNonce(b.Server).ServeHTTP(w, r)
+		cancel()
+		if w.Code != http.StatusOK || w.durante != nil || b.contador(t, id) != 1 {
+			t.Fatalf("no se completó una única descarga, ZIP=%t, estado=%d", zip, w.Code)
+		}
+	}
 }

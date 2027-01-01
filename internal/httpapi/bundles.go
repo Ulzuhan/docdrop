@@ -25,9 +25,8 @@ func managed(b store.Bundle) managedBundle {
 
 func (s *Server) manageBundles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	user := s.usuarioActual(r)
+	user := s.exigirSesion(w, r)
 	if user == nil {
-		errorJSON(w, 401, "Unauthorized")
 		return
 	}
 	owner := "user:" + user.ID

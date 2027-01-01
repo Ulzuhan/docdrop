@@ -6,7 +6,7 @@ import { Header } from "@/components/header";
 import { AccountMenu } from "@/components/account-menu";
 import { useLocale } from "@/navigation/locale";
 import { SIGN_IN_URL, accountHeaders, deleteFile, type GuestLink } from "@/lib/api";
-import { olvidarClave, entradaLlavero } from "@/lib/e2ee-client";
+import { olvidarClave, entradaLlavero, uploadSize } from "@/lib/e2ee-client";
 import { useWindowDrop, usePasteFiles, usePickers } from "@/lib/dropzone";
 import { useUploadQueue, type QueueOptions } from "@/lib/upload-queue";
 import { useCopy } from "@/lib/i18n";
@@ -24,7 +24,8 @@ import {
   live,
   shareable,
   fileURL,
-  bytes,
+  binarySize,
+  capacityParts,
   defaults,
   clearFilters,
 } from "@/components/library/data";
@@ -43,6 +44,7 @@ import {
   Bulk,
 } from "@/components/library/Library";
 import { FilterPanel, Setup, Confirm, Queue } from "@/components/library/Panels";
+import { DiscardDialog, Recovery, ticketFor, useSavedUploads, type DiscardTarget } from "@/components/library/Recovery";
 import { Details } from "@/components/library/Details";
 import { Access, Recover, Policy, Forget } from "@/components/library/Access";
 import "@/styles/library.css";
@@ -53,6 +55,7 @@ type Layer =
   | { type: "recover" | "policy" | "forget"; item: Item }
   | { type: "bundle" | "delete"; items: Item[] }
   | { type: "upload"; files: File[] }
+  | { type: "discard"; target: DiscardTarget }
   | { type: "clipboard"; text: string };
 type Message = { key: Key; args?: Record<string, string | number>; error?: boolean };
 const initial = new URLSearchParams(location.search);
@@ -127,7 +130,10 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
   const t = useT(),
     common = useCopy(),
     { lang, labs, text } = useLocale();
-  const { refresh, remember, files, storage, now, problem, expired, loading } = useLibrary();
+  const { refresh, remember, files, storage, pendingUploads, now, problem, expired, loading } = useLibrary();
+  const account = "user:" + email;
+  const [mismatch, setMismatch] = useState<string>();
+  const saved = useSavedUploads(account, pendingUploads, files, remember);
   const [section, changeSection] = useState<Section>(initialSection);
   const [view, chooseView] = useState<View>(firstView);
   const [sort, setSort] = useState<Sort>(() => order(initialSection()));
@@ -172,9 +178,15 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
     cancel,
     retry,
     remove,
+    discard,
     clearFinished,
   } = useUploadQueue({
-    account: "user:" + email,
+    account,
+    onReservation: refresh,
+    onRejected: (id, reason) => {
+      if (reason === "FILE_MISMATCH") setMismatch(id);
+      else show("uploadGone", true);
+    },
     headers: accountHeaders,
     ttlHours: params.ttl,
     maxDownloads: params.limit,
@@ -182,6 +194,11 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
     onUnauthorized: expired,
     onCompleted: completed,
   });
+  const localIDs = new Set(transfers.map(it => it.ticket?.checkpoint.id ?? it.result?.id));
+  const remaining = saved.filter(({ session }) => !localIDs.has(session.id));
+  const matching = remaining.filter(({ session, local }) =>
+    (local?.name || session.name || t("lockedName")).toLowerCase().includes(q.toLowerCase().trim()),
+  );
   const inFlight = transfers.some((x) => x.state === "uploading" || x.state === "pending");
   const activeFiles = useMemo(() => {
     if (!pending) return files;
@@ -195,6 +212,14 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
   const cancelJob = (j: Job) => {
     if (j.transfer.finishing) return;
     if (j.state === "running" || j.state === "waiting") cancel(j.transfer.key);
+    else if (j.transfer.ticket) setLayer({
+      type: "discard",
+      target: {
+        ticket: { ...j.transfer.ticket, checkpoint: { ...j.transfer.ticket.checkpoint, confirmed: j.transfer.confirmed } },
+        name: j.item.name,
+        size: j.transfer.total,
+      },
+    });
     else remove(j.transfer.key);
   };
   const choose = useCallback((batch: File[]) => {
@@ -210,7 +235,7 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
   usePasteFiles(choose, !layer && problem !== "signedOut");
   useSharedFile(choose, () => show("error", true));
   const maxFile = Math.min(storage.maxFileBytes, storage.totalBytes || Infinity);
-  const maxSize = maxFile ? bytes(maxFile, lang) : "…";
+  const maxSize = maxFile ? binarySize(maxFile, lang) : "…";
   const upload = {
     files: pickers.openFiles,
     folder: pickers.openFolder,
@@ -261,12 +286,14 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
   function submit(options: Params, batch: File[]) {
     if (problem === "signedOut") return t(problem);
     if (maxFile && batch.some((f) => f.size > maxFile)) return t("tooLarge", { size: maxSize });
+    if (maxFile && options.encrypted && batch.some((f) => uploadSize(f, true) > maxFile)) {
+      return t("encryptedTooLarge", { size: maxSize });
+    }
     if (batch.some((f) => !f.size && !options.encrypted)) return common("emptyFile");
     if (
       !recoverable &&
-      !inFlight &&
       storage.totalBytes > 0 &&
-      batch.reduce((sum, f) => sum + f.size, 0) > storage.totalBytes - storage.usedBytes
+      batch.reduce((sum, f) => sum + uploadSize(f, options.encrypted), 0) > capacityParts(storage).available
     )
       return t("noRoom");
     enqueue(batch, { ttlHours: options.ttl, maxDownloads: options.limit, encrypt: options.encrypted });
@@ -313,7 +340,8 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
     [store, filters, q, sort, now, t, lang],
   );
   const activeFilters = Object.values(filters).some((x) => x !== "any");
-  const stats = useMemo(() => counts(m.items, m.jobs.length, now), [m.items, m.jobs.length, now]);
+  const queued = m.jobs.length + remaining.length;
+  const stats = useMemo(() => counts(m.items, queued, now), [m.items, queued, now]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const selection = rows.filter((x) => selectedSet.has(x.id) && live(x, now));
   const isSelecting = selecting || !!selection.length;
@@ -472,7 +500,13 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
                   </button>
                 </div>
               )}
-              {recoverable && !transfers.length && (
+              {!!remaining.length && !queue && section !== "storage" && (
+                <div className="library-note recovery-link">
+                  <span>{t("unfinished")}</span>
+                  <button className="dd-btn" onClick={() => go("transfers")}>{t("showQueue")}</button>
+                </div>
+              )}
+              {recoverable && !transfers.length && !remaining.length && !loading && problem && (
                 <div className="library-note">
                   <span>{t("previous")}</span>
                   <button className="dd-btn" onClick={pickers.openFiles}>
@@ -486,7 +520,7 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
                   <h1>{t(section)}</h1>
                   {section !== "storage" && (
                     <span className="count" aria-live="polite">
-                      {queue ? m.jobs.length : rows.length}
+                      {queue ? queued : rows.length}
                     </span>
                   )}
                 </div>
@@ -520,7 +554,7 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
                   <SpaceOverview
                     storage={m.storage}
                     items={m.items}
-                    jobs={m.jobs}
+                    hasTransfers={queued > 0}
                     now={now}
                     selected={filters.kind}
                     showQueue={() => go("transfers")}
@@ -574,16 +608,30 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
                   {t("loading")}
                 </p>
               ) : queue ? (
-                <Queue
-                  model={m}
-                  changeJob={changeJob}
-                  cancelJob={cancelJob}
-                  clear={clearFinished}
-                  act={act}
-                  now={now}
-                  query={q}
-                  clearSearch={clear}
-                />
+                <>
+                  <Recovery
+                    rows={matching}
+                    now={now}
+                    mismatch={mismatch}
+                    discard={target => setLayer({ type: "discard", target })}
+                    select={(file, row) => {
+                      setMismatch(undefined);
+                      const { ttlHours, maxDownloads, encrypted: encrypt } = row.session;
+                      enqueue([file], { ttlHours, maxDownloads, encrypt }, ticketFor(row));
+                    }}
+                  />
+                  <Queue
+                    hasSaved={!!matching.length || loading}
+                    model={m}
+                    changeJob={changeJob}
+                    cancelJob={cancelJob}
+                    clear={clearFinished}
+                    act={act}
+                    now={now}
+                    query={q}
+                    clearSearch={clear}
+                  />
+                </>
               ) : !rows.length ? (
                 <Empty section={section} filtered={!!q || activeFilters || !!invitation} clear={clear} />
               ) : (
@@ -696,6 +744,9 @@ export default function Dashboard({ email, accountUrl }: { email: string; accoun
               send={submit}
               files={layer.type === "upload" ? layer.files : undefined}
             />
+          )}
+          {layer?.type === "discard" && (
+            <DiscardDialog target={layer.target} close={close} discard={discard} />
           )}
           {layer?.type === "delete" && (
             <Confirm
