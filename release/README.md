@@ -23,6 +23,9 @@ To pin an exact pair by hand instead, commit a reviewed `release/rollback.json` 
 `digest`, `source`, `run`, `attempt` and `store_contract`. It overrides the resolution and is
 verified the same way.
 
+Both selection methods require **3.8.0 or later**, the first release that supports
+per-session checks with Account. Keep the same private socket and OIDC client on return.
+
 ## Deployment lane
 
 `release/deploy.json` tells the KaiCorp CD host how to treat a release:
