@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.8.1 — 2027-01-01
+
+- Require a rollback release with Account session checks (3.8.0 or later) for both automatic selection and reviewed pins.
+- Pass the verified rollback digest to the build without resolving the tag a second time.
+- Test reconnecting after Account restarts with one revoked device and one active device.
+
 ## 3.8.0 — 2026-12-30
 
 - When the Account channel is configured, check the individual session before each private operation. Sign in once to replace an older session.
